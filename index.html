@@ -1,0 +1,814 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>GALAGA SLOTS — Progressive Cross Lines</title>
+<style>
+  * { margin:0; padding:0; box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+  html, body { height:100%; }
+  body {
+    background:#01020a;
+    color:#dfe8ff;
+    font-family:"Courier New", ui-monospace, monospace;
+    overflow:hidden;
+    user-select:none; -webkit-user-select:none;
+    touch-action:manipulation;
+  }
+  #stars { position:fixed; inset:0; z-index:0; }
+  #app {
+    position:relative; z-index:1;
+    height:100dvh; max-width:560px; margin:0 auto;
+    display:flex; flex-direction:column;
+    padding:calc(env(safe-area-inset-top, 0px) + 8px) 10px calc(env(safe-area-inset-bottom, 0px) + 8px);
+    gap:8px;
+  }
+  /* ---------- header ---------- */
+  header { text-align:center; }
+  h1 {
+    font-size:clamp(22px, 6.5vw, 34px); letter-spacing:4px; font-weight:bold;
+    color:#ffe14d;
+    text-shadow:0 0 6px #ff9d00, 0 0 18px #ff5500, 2px 2px 0 #c8001e;
+  }
+  h1 .sub { display:block; font-size:clamp(9px,2.6vw,12px); letter-spacing:6px; color:#57c8ff; text-shadow:0 0 8px #0077ff; margin-top:2px; }
+  #jackpotWrap {
+    margin:6px auto 0; max-width:420px;
+    border:2px solid #ffb400; border-radius:10px;
+    background:linear-gradient(180deg, rgba(60,30,0,.85), rgba(20,8,0,.9));
+    box-shadow:0 0 14px rgba(255,160,0,.45), inset 0 0 12px rgba(255,140,0,.25);
+    padding:4px 10px 6px;
+  }
+  #jackpotLabel { font-size:10px; letter-spacing:4px; color:#ffb400; }
+  #jackpotValue {
+    font-size:clamp(26px, 8vw, 38px); font-weight:bold; color:#fff3b0; line-height:1.05;
+    text-shadow:0 0 10px #ffb400, 0 0 26px #ff7700; font-variant-numeric:tabular-nums;
+  }
+  #jackpotWrap.pulse { animation:jpPulse .5s ease-in-out 6; }
+  @keyframes jpPulse { 50% { transform:scale(1.05); box-shadow:0 0 34px rgba(255,180,0,.95); } }
+  /* ---------- reels ---------- */
+  #machine {
+    position:relative;
+    border:3px solid #2b3f7d; border-radius:14px;
+    background:linear-gradient(180deg, rgba(8,12,40,.92), rgba(3,4,20,.95));
+    box-shadow:0 0 0 2px #0a1030, 0 0 22px rgba(40,90,255,.35), inset 0 0 30px rgba(0,0,60,.6);
+    padding:8px;
+  }
+  #grid { display:grid; grid-template-columns:repeat(5, 1fr); gap:6px; position:relative; z-index:1; }
+  .cell {
+    position:relative; aspect-ratio:1/1; border-radius:8px; overflow:hidden;
+    background:radial-gradient(circle at 50% 38%, #141c48 0%, #070a26 70%);
+    border:1px solid #26336e;
+  }
+  .cell canvas { width:100%; height:100%; display:block; }
+  .cell.win { border-color:#ffe14d; box-shadow:0 0 10px #ffe14d, inset 0 0 12px rgba(255,225,77,.35); animation:cellWin .45s ease-in-out infinite alternate; }
+  @keyframes cellWin { from { filter:brightness(1); } to { filter:brightness(1.45); } }
+  .cell.spinning canvas { filter:blur(1.5px) brightness(1.25); }
+  #lineOverlay { position:absolute; inset:8px; z-index:2; pointer-events:none; }
+  #beam {
+    position:absolute; inset:8px; z-index:3; pointer-events:none; opacity:0;
+    background:linear-gradient(180deg, rgba(120,255,140,0) 55%, rgba(120,255,140,.28) 78%, rgba(190,255,200,.5) 100%);
+    clip-path:polygon(44% 100%, 56% 100%, 68% 30%, 32% 30%);
+  }
+  #beam.on { animation:beamOn 1.6s ease-in-out; }
+  @keyframes beamOn { 0% {opacity:0;} 20% {opacity:1;} 80% {opacity:1;} 100% {opacity:0;} }
+  /* ---------- message + meters ---------- */
+  #message {
+    min-height:24px; text-align:center; font-size:clamp(13px,3.8vw,17px); letter-spacing:1px;
+    color:#9fe8ff; text-shadow:0 0 8px rgba(0,180,255,.7);
+  }
+  #message.big { color:#ffe14d; font-weight:bold; text-shadow:0 0 12px #ff9d00; }
+  #meters { display:flex; gap:6px; }
+  .meter {
+    flex:1; text-align:center; border:1px solid #26336e; border-radius:8px;
+    background:rgba(8,12,40,.85); padding:4px 2px 5px;
+  }
+  .meter .k { font-size:9px; letter-spacing:2px; color:#7d92d8; }
+  .meter .v { font-size:clamp(15px,4.5vw,20px); font-weight:bold; color:#fff; font-variant-numeric:tabular-nums; }
+  .meter .v.gold { color:#ffe14d; }
+  /* ---------- controls ---------- */
+  #controls { display:flex; gap:8px; align-items:stretch; }
+  #betBox {
+    display:flex; flex-direction:column; gap:4px; justify-content:center;
+    border:1px solid #26336e; border-radius:8px; background:rgba(8,12,40,.85); padding:6px 8px;
+  }
+  #betBox .k { font-size:9px; letter-spacing:2px; color:#7d92d8; text-align:center; }
+  #betBtns { display:flex; gap:4px; }
+  .betBtn {
+    font-family:inherit; font-size:15px; font-weight:bold; cursor:pointer;
+    color:#9fe8ff; background:#101a4a; border:1px solid #3350b8; border-radius:6px;
+    padding:6px 10px; min-width:40px;
+  }
+  .betBtn.sel { background:#ffe14d; color:#201400; border-color:#ffb400; box-shadow:0 0 10px rgba(255,200,0,.6); }
+  #spinBtn {
+    flex:1; font-family:inherit; cursor:pointer;
+    font-size:clamp(24px,7vw,32px); font-weight:bold; letter-spacing:4px; color:#fff;
+    background:linear-gradient(180deg, #ff3b57, #b3001b);
+    border:2px solid #ff8296; border-radius:12px;
+    box-shadow:0 4px 0 #6d000f, 0 0 18px rgba(255,40,70,.5);
+    text-shadow:0 2px 2px rgba(0,0,0,.5);
+    padding:10px 0;
+  }
+  #spinBtn:active { transform:translateY(3px); box-shadow:0 1px 0 #6d000f; }
+  #spinBtn:disabled { filter:grayscale(.6) brightness(.6); cursor:default; }
+  #spinBtn.free { background:linear-gradient(180deg, #2bd95f, #0d7a2e); border-color:#8dffb0; box-shadow:0 4px 0 #064d1c, 0 0 18px rgba(40,255,110,.5); }
+  #tools { display:flex; gap:6px; }
+  .toolBtn {
+    flex:1; font-family:inherit; font-size:12px; letter-spacing:2px; cursor:pointer;
+    color:#cfe0ff; background:rgba(10,16,48,.9); border:1px solid #3350b8; border-radius:8px; padding:8px 0;
+  }
+  .toolBtn:active { background:#1a2a6e; }
+  #foot { text-align:center; font-size:10px; letter-spacing:2px; color:#54649c; }
+  /* ---------- panels ---------- */
+  .panel {
+    position:fixed; inset:0; z-index:10; display:none;
+    background:rgba(1,2,12,.88);
+    padding:calc(env(safe-area-inset-top, 0px) + 10px) 12px calc(env(safe-area-inset-bottom, 0px) + 10px);
+  }
+  .panel.open { display:flex; flex-direction:column; }
+  .panelCard {
+    flex:1; overflow-y:auto; max-width:560px; width:100%; margin:0 auto;
+    border:2px solid #3350b8; border-radius:12px; background:#05082a;
+    padding:14px 14px 20px; box-shadow:0 0 30px rgba(40,90,255,.4);
+  }
+  .panelCard h2 { color:#ffe14d; letter-spacing:3px; font-size:18px; text-align:center; margin-bottom:10px; text-shadow:0 0 8px #ff9d00; }
+  .panelCard h3 { color:#57c8ff; letter-spacing:2px; font-size:13px; margin:16px 0 6px; }
+  .panelCard p, .panelCard li { font-size:12.5px; line-height:1.55; color:#c6d4ff; }
+  .panelCard ul { padding-left:18px; }
+  .xBtn {
+    align-self:flex-end; font-family:inherit; font-size:16px; font-weight:bold; cursor:pointer;
+    color:#fff; background:#b3001b; border:1px solid #ff8296; border-radius:8px;
+    width:38px; height:38px; line-height:1; flex:none; margin-bottom:8px;
+  }
+  table.pay { width:100%; border-collapse:collapse; font-size:12.5px; }
+  table.pay td, table.pay th { border-bottom:1px solid #1c2a66; padding:4px 3px; text-align:center; color:#dfe8ff; }
+  table.pay th { color:#7d92d8; font-size:10px; letter-spacing:1px; }
+  table.pay td:first-child { text-align:left; }
+  table.pay canvas { width:30px; height:30px; vertical-align:middle; margin-right:6px; }
+  #lineDiagrams { display:grid; grid-template-columns:repeat(3, 1fr); gap:8px; }
+  .lineDia { text-align:center; font-size:10px; color:#7d92d8; letter-spacing:1px; }
+  .lineDia canvas { width:100%; max-width:100px; display:block; margin:0 auto 2px; background:#070a26; border:1px solid #26336e; border-radius:4px; }
+  @media (orientation:landscape) and (max-height:500px) {
+    #app { flex-direction:row; flex-wrap:wrap; align-content:flex-start; max-width:900px; }
+    header { flex:1 1 100%; display:flex; align-items:center; gap:14px; justify-content:center; }
+    h1 { font-size:22px; }
+    #jackpotWrap { margin:0; }
+    #machine { flex:1 1 55%; }
+    #sideCol { flex:1 1 38%; display:flex; flex-direction:column; gap:8px; }
+  }
+</style>
+</head>
+<body>
+<canvas id="stars"></canvas>
+<div id="app">
+  <header>
+    <h1>GALAGA<span class="sub">PROGRESSIVE CROSS-LINE SLOTS</span></h1>
+    <div id="jackpotWrap">
+      <div id="jackpotLabel">&#9733; PROGRESSIVE JACKPOT &#9733;</div>
+      <div id="jackpotValue">10,000</div>
+    </div>
+  </header>
+
+  <div id="machine">
+    <div id="grid"></div>
+    <svg id="lineOverlay"></svg>
+    <div id="beam"></div>
+  </div>
+
+  <div id="sideCol" style="display:contents">
+    <div id="message">INSERT COIN &mdash; PRESS SPIN, PILOT</div>
+    <div id="meters">
+      <div class="meter"><div class="k">CREDITS</div><div class="v" id="mCredits">1,000</div></div>
+      <div class="meter"><div class="k">TOTAL BET</div><div class="v" id="mBet">15</div></div>
+      <div class="meter"><div class="k">WIN</div><div class="v gold" id="mWin">0</div></div>
+      <div class="meter" id="fsMeter" style="display:none"><div class="k">FREE SPINS</div><div class="v gold" id="mFs">0</div></div>
+    </div>
+    <div id="controls">
+      <div id="betBox">
+        <div class="k">BET / LINE</div>
+        <div id="betBtns">
+          <button class="betBtn sel" data-bet="1">1</button>
+          <button class="betBtn" data-bet="2">2</button>
+          <button class="betBtn" data-bet="5">5</button>
+          <button class="betBtn" data-bet="10">10</button>
+        </div>
+      </div>
+      <button id="spinBtn">SPIN</button>
+    </div>
+    <div id="tools">
+      <button class="toolBtn" id="payBtn">PAYTABLE</button>
+      <button class="toolBtn" id="helpBtn">HOW TO PLAY</button>
+      <button class="toolBtn" id="soundBtn">SOUND: OFF</button>
+      <button class="toolBtn" id="refillBtn" style="display:none">+1,000 FREE</button>
+    </div>
+    <div id="foot">FUN CREDITS ONLY &mdash; NO REAL MONEY &mdash; 15 CROSS LINES ALWAYS ON</div>
+  </div>
+</div>
+
+<!-- PAYTABLE PANEL -->
+<div class="panel" id="payPanel">
+  <button class="xBtn" data-close="payPanel">&#10005;</button>
+  <div class="panelCard">
+    <h2>PAYTABLE</h2>
+    <p style="text-align:center">Payouts are &times; your bet per line. WILD Flagship substitutes for every symbol except SCATTER.</p>
+    <table class="pay" id="payTable">
+      <tr><th>SYMBOL</th><th>&times;3</th><th>&times;4</th><th>&times;5</th></tr>
+    </table>
+    <h3>JACKPOT</h3>
+    <p><b style="color:#ffe14d">5 &times; BOSS GALAGA on any payline wins the whole PROGRESSIVE JACKPOT.</b> The pool seeds at 10,000, grows with every bet placed in the galaxy, and reseeds after every hit.</p>
+    <h3>SCATTER &mdash; CHALLENGER</h3>
+    <p>3+ Challengers anywhere pay 8&times; / 30&times; / 150&times; your TOTAL bet and trigger the <b style="color:#7dff9a">TRACTOR BEAM BONUS: 5 free spins, all wins doubled.</b></p>
+    <h3>THE 15 CROSS LINES</h3>
+    <div id="lineDiagrams"></div>
+  </div>
+</div>
+
+<!-- HELP PANEL -->
+<div class="panel" id="helpPanel">
+  <button class="xBtn" data-close="helpPanel">&#10005;</button>
+  <div class="panelCard">
+    <h2>HOW TO PLAY</h2>
+    <ul>
+      <li>Pick your <b>bet per line</b> (1 / 2 / 5 / 10). All 15 cross lines are always on, so total bet = bet per line &times; 15.</li>
+      <li>Press <b>SPIN</b>. Wins pay left to right on a line, 3 or more matching symbols (the Flagship WILD fills any gap).</li>
+      <li>Lines cross: straights, diagonals, V's, peaks and valleys &mdash; check the diagrams in the paytable.</li>
+      <li>Land <b>5 Boss Galaga</b> on a line to scoop the progressive jackpot.</li>
+      <li>Land <b>3+ Challengers</b> anywhere to get captured by the tractor beam: 5 free spins at double pay.</li>
+      <li>Credits are pure fun. Run dry and the house refills you 1,000 free &mdash; the galaxy provides.</li>
+    </ul>
+    <h3>THE FLEET</h3>
+    <p>Boss Galaga commands the formation. Below him: the Star Fighter (that's you), the Butterfly, the Bee, the Crab, the Dragonfly and the humble Star. The Flagship flies WILD; the Challenger appears as SCATTER.</p>
+  </div>
+</div>
+
+<script id="slot-core">
+/* ============================================================
+   GALAGA SLOTS — pure game core (no DOM). Bench-testable.
+   Grid shape: grid[row][col], 3 rows x 5 cols.
+   ============================================================ */
+var SLOT = (function () {
+  "use strict";
+
+  var SYMBOLS = ["STAR","DRAGONFLY","CRAB","BEE","BUTTERFLY","FIGHTER","BOSS","WILD","SCATTER"];
+
+  /* Reel weights (per cell, each reel independent) */
+  var WEIGHTS = {
+    STAR: 20, DRAGONFLY: 18, CRAB: 16, BEE: 14, BUTTERFLY: 12,
+    FIGHTER: 10, BOSS: 4, WILD: 3, SCATTER: 3
+  };
+
+  /* Line pays, index = count-1 (counts 3,4,5 used). x bet per line. */
+  var PAY = {
+    BOSS:      [0, 0, 60, 250, 0],   /* 5x BOSS = JACKPOT instead */
+    FIGHTER:   [0, 0, 25,  75, 300],
+    BUTTERFLY: [0, 0, 18,  50, 150],
+    BEE:       [0, 0, 12,  35, 120],
+    CRAB:      [0, 0, 10,  30, 100],
+    DRAGONFLY: [0, 0, 10,  25,  80],
+    STAR:      [0, 0,  8,  20,  60],
+    WILD:      [0, 0, 40, 150, 600]
+  };
+
+  /* Scatter pays x TOTAL bet, index by count (3,4,5+). */
+  var SCATTER_PAY = { 3: 8, 4: 30, 5: 150 };
+  var FREE_SPINS_AWARD = 5;
+
+  /* The 15 cross lines: row index for each of the 5 reels. */
+  var LINES = [
+    [1,1,1,1,1],  /*  1 middle straight */
+    [0,0,0,0,0],  /*  2 top straight */
+    [2,2,2,2,2],  /*  3 bottom straight */
+    [0,1,2,1,0],  /*  4 V */
+    [2,1,0,1,2],  /*  5 inverted V (peak) */
+    [0,0,1,0,0],  /*  6 valley dip */
+    [2,2,1,2,2],  /*  7 hill */
+    [1,0,0,0,1],  /*  8 top cross-fade */
+    [1,2,2,2,1],  /*  9 bottom cross-fade */
+    [1,0,1,0,1],  /* 10 top zigzag */
+    [1,2,1,2,1],  /* 11 bottom zigzag */
+    [0,1,1,1,0],  /* 12 shallow V */
+    [2,1,1,1,2],  /* 13 shallow peak */
+    [0,1,0,1,0],  /* 14 twin peaks */
+    [2,1,2,1,2]   /* 15 twin valleys */
+  ];
+
+  var BAG = [];
+  (function buildBag() {
+    for (var i = 0; i < SYMBOLS.length; i++) {
+      for (var j = 0; j < WEIGHTS[SYMBOLS[i]]; j++) BAG.push(SYMBOLS[i]);
+    }
+  })();
+
+  function pickSymbol(rng) {
+    return BAG[Math.floor(rng() * BAG.length)];
+  }
+
+  function spinGrid(rng) {
+    var grid = [];
+    for (var r = 0; r < 3; r++) {
+      grid.push([]);
+      for (var c = 0; c < 5; c++) grid[r].push(pickSymbol(rng));
+    }
+    return grid;
+  }
+
+  /* Evaluate one line. Returns {symbol, count, pay} with pay in x betPerLine,
+     or {jackpot:true} for 5x BOSS (wilds count toward the Boss run). */
+  function evalLine(cells) {
+    var target = null, i, s;
+    for (i = 0; i < cells.length; i++) {
+      s = cells[i];
+      if (s !== "WILD" && s !== "SCATTER") { target = s; break; }
+      if (s === "SCATTER") { target = null; break; }
+    }
+    var best = { symbol: null, count: 0, pay: 0 };
+    if (target) {
+      var count = 0;
+      for (i = 0; i < cells.length; i++) {
+        s = cells[i];
+        if (s === target || s === "WILD") count++;
+        else break;
+      }
+      if (count >= 3) {
+        if (target === "BOSS" && count === 5) return { jackpot: true, symbol: "BOSS", count: 5, pay: 0 };
+        best = { symbol: target, count: count, pay: PAY[target][count - 1] };
+      }
+    }
+    /* Pure wild run from the left can pay on its own. */
+    var wcount = 0;
+    for (i = 0; i < cells.length; i++) {
+      if (cells[i] === "WILD") wcount++;
+      else break;
+    }
+    if (wcount >= 3 && PAY.WILD[wcount - 1] > best.pay) {
+      best = { symbol: "WILD", count: wcount, pay: PAY.WILD[wcount - 1] };
+    }
+    return best;
+  }
+
+  /* Full evaluation. betPerLine in credits. Returns:
+     { lineWins:[{line, symbol, count, amount}], lineTotal,
+       scatterCount, scatterWin (credits), freeSpins, jackpot } */
+  function evaluate(grid, betPerLine) {
+    var totalBet = betPerLine * LINES.length;
+    var lineWins = [], lineTotal = 0, jackpot = false;
+    for (var li = 0; li < LINES.length; li++) {
+      var line = LINES[li], cells = [];
+      for (var c = 0; c < 5; c++) cells.push(grid[line[c]][c]);
+      var res = evalLine(cells);
+      if (res.jackpot) { jackpot = true; lineWins.push({ line: li, symbol: "BOSS", count: 5, amount: 0, jackpot: true }); }
+      else if (res.pay > 0) {
+        var amt = res.pay * betPerLine;
+        lineTotal += amt;
+        lineWins.push({ line: li, symbol: res.symbol, count: res.count, amount: amt });
+      }
+    }
+    var sc = 0;
+    for (var r = 0; r < 3; r++) for (var cc = 0; cc < 5; cc++) if (grid[r][cc] === "SCATTER") sc++;
+    var scatterWin = 0, freeSpins = 0;
+    if (sc >= 3) {
+      scatterWin = (SCATTER_PAY[Math.min(sc, 5)] || 0) * totalBet;
+      freeSpins = FREE_SPINS_AWARD;
+    }
+    return { lineWins: lineWins, lineTotal: lineTotal, scatterCount: sc,
+             scatterWin: scatterWin, freeSpins: freeSpins, jackpot: jackpot, totalBet: totalBet };
+  }
+
+  return { SYMBOLS: SYMBOLS, WEIGHTS: WEIGHTS, PAY: PAY, LINES: LINES,
+           SCATTER_PAY: SCATTER_PAY, spinGrid: spinGrid, evalLine: evalLine, evaluate: evaluate };
+})();
+</script>
+
+<script>
+/* ============================================================
+   SYMBOL ART — every sprite drawn in code on a 96x96 canvas.
+   Original shapes in the Galaga spirit. No image files.
+   ============================================================ */
+function drawSymbol(cv, sym) {
+  var x = cv.getContext("2d");
+  var W = cv.width, H = cv.height;
+  x.clearRect(0, 0, W, H);
+  x.save();
+  x.translate(W / 2, H / 2);
+  var s = W / 96; x.scale(s, s);
+  x.lineJoin = "round"; x.lineCap = "round";
+
+  function poly(pts, fill, stroke, lw) {
+    x.beginPath();
+    x.moveTo(pts[0][0], pts[0][1]);
+    for (var i = 1; i < pts.length; i++) x.lineTo(pts[i][0], pts[i][1]);
+    x.closePath();
+    if (fill) { x.fillStyle = fill; x.fill(); }
+    if (stroke) { x.strokeStyle = stroke; x.lineWidth = lw || 2; x.stroke(); }
+  }
+  function circ(cx, cy, r, fill, stroke, lw) {
+    x.beginPath(); x.arc(cx, cy, r, 0, Math.PI * 2);
+    if (fill) { x.fillStyle = fill; x.fill(); }
+    if (stroke) { x.strokeStyle = stroke; x.lineWidth = lw || 2; x.stroke(); }
+  }
+  function label(txt, color, y, size) {
+    x.font = "bold " + (size || 15) + "px 'Courier New', monospace";
+    x.textAlign = "center"; x.textBaseline = "middle";
+    x.fillStyle = color; x.fillText(txt, 0, y || 34);
+  }
+  /* little engine flame under a ship */
+  function flame(len, col) {
+    poly([[ -5, 26 ], [ 5, 26 ], [ 0, 26 + len ]], col || "#ff9d00");
+  }
+
+  switch (sym) {
+
+    case "FIGHTER": /* the player's star fighter — white hull, red fins */
+      flame(13);
+      poly([[-26, 22], [-30, 30], [-8, 26], [-8, 8]], "#e33");           /* left fin */
+      poly([[ 26, 22], [ 30, 30], [  8, 26], [  8, 8]], "#e33");           /* right fin */
+      poly([[0, -34], [7, -8], [9, 26], [-9, 26], [-7, -8]], "#eef2ff", "#8fa8d8", 2);
+      poly([[0, -22], [4, -6], [-4, -6]], "#57c8ff");                      /* canopy */
+      circ(0, 8, 3.2, "#ffd23e");
+      break;
+
+    case "WILD": /* Flagship — bigger command ship, gold trim */
+      flame(17, "#ffd23e");
+      poly([[-36, 18], [-42, 30], [-12, 27], [-12, 4]], "#c8001e");
+      poly([[ 36, 18], [ 42, 30], [ 12, 27], [ 12, 4]], "#c8001e");
+      poly([[0, -38], [10, -10], [13, 28], [-13, 28], [-10, -10]], "#fff6d8", "#ffb400", 2.5);
+      poly([[0, -26], [5, -8], [-5, -8]], "#57c8ff");
+      circ(-6, 10, 2.6, "#e33"); circ(6, 10, 2.6, "#e33"); circ(0, 19, 2.6, "#ffb400");
+      label("WILD", "#ffe14d", 40, 14);
+      break;
+
+    case "SCATTER": /* Challenger — red rival ship, nose down menace */
+      poly([[-24, -20], [-30, -30], [-8, -24], [-8, -6]], "#7a0c8f");
+      poly([[ 24, -20], [ 30, -30], [  8, -24], [  8, -6]], "#7a0c8f");
+      poly([[0, 34], [8, 8], [10, -24], [-10, -24], [-8, 8]], "#ff4757", "#ffb3ba", 2);
+      poly([[0, 20], [4, 4], [-4, 4]], "#ffe14d");
+      circ(0, -12, 3.4, "#2bd95f");
+      label("BONUS", "#7dff9a", -40, 13);
+      break;
+
+    case "BOSS": /* Boss Galaga — horned command insect */
+      poly([[-10, -18], [-30, -34], [-26, -10], [-14, -4]], "#8e44ad");   /* left horn wing */
+      poly([[ 10, -18], [ 30, -34], [ 26, -10], [ 14, -4]], "#8e44ad");   /* right horn wing */
+      poly([[-26, 6], [-38, 22], [-16, 20], [-12, 8]], "#5b2a86");
+      poly([[ 26, 6], [ 38, 22], [ 16, 20], [ 12, 8]], "#5b2a86");
+      x.beginPath(); x.ellipse(0, 2, 17, 24, 0, 0, Math.PI * 2);
+      x.fillStyle = "#2fa84f"; x.fill(); x.strokeStyle = "#b6ffc8"; x.lineWidth = 2; x.stroke();
+      x.beginPath(); x.ellipse(0, 12, 10, 13, 0, 0, Math.PI * 2); x.fillStyle = "#ffd23e"; x.fill();
+      circ(-7, -12, 4.4, "#ff3355"); circ(7, -12, 4.4, "#ff3355");         /* eyes */
+      circ(-7, -12, 1.8, "#fff"); circ(7, -12, 1.8, "#fff");
+      poly([[-6, -26], [0, -34], [6, -26]], "#ffd23e");                    /* crown */
+      break;
+
+    case "BUTTERFLY": /* blue & red butterfly (Galaga butterfly) */
+      x.beginPath(); x.ellipse(-16, -10, 13, 9, -0.6, 0, Math.PI * 2); x.fillStyle = "#3b6fe0"; x.fill();
+      x.beginPath(); x.ellipse( 16, -10, 13, 9,  0.6, 0, Math.PI * 2); x.fillStyle = "#3b6fe0"; x.fill();
+      x.beginPath(); x.ellipse(-14, 12, 11, 8, 0.5, 0, Math.PI * 2); x.fillStyle = "#e0483b"; x.fill();
+      x.beginPath(); x.ellipse( 14, 12, 11, 8, -0.5, 0, Math.PI * 2); x.fillStyle = "#e0483b"; x.fill();
+      circ(-16, -10, 3.4, "#9fc2ff"); circ(16, -10, 3.4, "#9fc2ff");
+      x.beginPath(); x.ellipse(0, 0, 5.5, 17, 0, 0, Math.PI * 2); x.fillStyle = "#f2f5ff"; x.fill();
+      circ(0, -19, 4.6, "#f2f5ff");
+      poly([[-3, -22], [-10, -32]], null, "#f2f5ff", 2);
+      poly([[ 3, -22], [ 10, -32]], null, "#f2f5ff", 2);
+      break;
+
+    case "BEE": /* yellow & blue bee */
+      x.beginPath(); x.ellipse(-17, -12, 11, 7, -0.5, 0, Math.PI * 2); x.fillStyle = "rgba(160,210,255,.85)"; x.fill();
+      x.beginPath(); x.ellipse( 17, -12, 11, 7,  0.5, 0, Math.PI * 2); x.fillStyle = "rgba(160,210,255,.85)"; x.fill();
+      x.beginPath(); x.ellipse(0, 2, 14, 20, 0, 0, Math.PI * 2);
+      x.fillStyle = "#ffd23e"; x.fill(); x.strokeStyle = "#8a6d00"; x.lineWidth = 2; x.stroke();
+      x.save(); x.beginPath(); x.ellipse(0, 2, 14, 20, 0, 0, Math.PI * 2); x.clip();
+      x.fillStyle = "#2456c8";
+      x.fillRect(-14, -8, 28, 6); x.fillRect(-14, 4, 28, 6); x.fillRect(-14, 16, 28, 6);
+      x.restore();
+      circ(-5, -14, 3, "#111"); circ(5, -14, 3, "#111");
+      poly([[0, 22], [-3, 30], [3, 30]], "#111");                          /* sting */
+      break;
+
+    case "CRAB": /* red crab */
+      x.strokeStyle = "#e0483b"; x.lineWidth = 3;
+      [-1, 1].forEach(function (sgn) {
+        x.beginPath(); x.moveTo(sgn * 12, 8); x.lineTo(sgn * 24, 16); x.lineTo(sgn * 30, 26); x.stroke();
+        x.beginPath(); x.moveTo(sgn * 13, 2); x.lineTo(sgn * 27, 6);  x.lineTo(sgn * 34, 14); x.stroke();
+        circ(sgn * 27, -16, 8.5, "#e0483b", "#ffb3ba", 2);               /* claws */
+        circ(sgn * 30, -19, 3.4, "#7d0f04");
+        x.beginPath(); x.moveTo(sgn * 5, -12); x.lineTo(sgn * 7, -22); x.stroke();
+        circ(sgn * 7, -23, 3.2, "#fff"); circ(sgn * 7, -23, 1.5, "#111");
+      });
+      x.beginPath(); x.ellipse(0, 0, 17, 12, 0, 0, Math.PI * 2);
+      x.fillStyle = "#e0483b"; x.fill(); x.strokeStyle = "#ffb3ba"; x.lineWidth = 2; x.stroke();
+      x.beginPath(); x.ellipse(0, 3, 9, 6, 0, 0, Math.PI * 2); x.fillStyle = "#ff8a75"; x.fill();
+      break;
+
+    case "DRAGONFLY": /* teal dragonfly */
+      x.fillStyle = "rgba(170,255,230,.75)";
+      [[-20, -12, -0.5], [20, -12, 0.5], [-19, 2, -0.3], [19, 2, 0.3]].forEach(function (w) {
+        x.beginPath(); x.ellipse(w[0], w[1], 13, 5, w[2], 0, Math.PI * 2); x.fill();
+      });
+      x.beginPath(); x.ellipse(0, 6, 5, 24, 0, 0, Math.PI * 2); x.fillStyle = "#17b890"; x.fill();
+      x.strokeStyle = "#0a5c46"; x.lineWidth = 1.6;
+      for (var yy = -6; yy <= 22; yy += 7) { x.beginPath(); x.moveTo(-4.6, yy); x.lineTo(4.6, yy); x.stroke(); }
+      circ(-4, -20, 4.2, "#0e7a5f"); circ(4, -20, 4.2, "#0e7a5f");
+      circ(-4, -20, 2, "#b6ffe9"); circ(4, -20, 2, "#b6ffe9");
+      break;
+
+    case "STAR": /* golden star */
+      var pts = [];
+      for (var i = 0; i < 10; i++) {
+        var ang = -Math.PI / 2 + i * Math.PI / 5, rad = (i % 2 === 0) ? 30 : 13;
+        pts.push([Math.cos(ang) * rad, Math.sin(ang) * rad]);
+      }
+      poly(pts, "#ffd23e", "#ff9d00", 2.5);
+      circ(0, 0, 4.5, "#fff3b0");
+      break;
+  }
+  x.restore();
+}
+</script>
+
+<script>
+/* ============================================================
+   UI / GAME FLOW
+   ============================================================ */
+(function () {
+  "use strict";
+  var $ = function (id) { return document.getElementById(id); };
+
+  /* ---------- state ---------- */
+  var credits = 1000;
+  var betPerLine = 1;
+  var jackpot = 10000;
+  var freeSpins = 0;
+  var spinning = false;
+  var lastWin = 0;
+  var soundOn = false;
+  var audioCtx = null;
+
+  /* ---------- starfield ---------- */
+  var starCv = $("stars"), sx = starCv.getContext("2d"), stars = [];
+  function sizeStars() {
+    starCv.width = window.innerWidth; starCv.height = window.innerHeight;
+    stars = [];
+    for (var i = 0; i < 130; i++) stars.push({ x: Math.random() * starCv.width, y: Math.random() * starCv.height, z: Math.random() * 1.6 + 0.3, tw: Math.random() * Math.PI * 2 });
+  }
+  window.addEventListener("resize", sizeStars); sizeStars();
+  (function drift() {
+    sx.clearRect(0, 0, starCv.width, starCv.height);
+    for (var i = 0; i < stars.length; i++) {
+      var st = stars[i];
+      st.y += st.z * 0.35; st.tw += 0.03;
+      if (st.y > starCv.height) { st.y = -2; st.x = Math.random() * starCv.width; }
+      var a = 0.35 + 0.65 * Math.abs(Math.sin(st.tw));
+      sx.globalAlpha = a;
+      sx.fillStyle = st.z > 1.4 ? "#cfe4ff" : "#8fa8d8";
+      sx.fillRect(st.x, st.y, st.z > 1.2 ? 2 : 1, st.z > 1.2 ? 2 : 1);
+    }
+    sx.globalAlpha = 1;
+    requestAnimationFrame(drift);
+  })();
+
+  /* ---------- sound (WebAudio, off until enabled, no autoplay) ---------- */
+  function beep(freq, dur, type, vol, when) {
+    if (!soundOn) return;
+    try {
+      if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+      var t = audioCtx.currentTime + (when || 0);
+      var o = audioCtx.createOscillator(), g = audioCtx.createGain();
+      o.type = type || "square"; o.frequency.setValueAtTime(freq, t);
+      g.gain.setValueAtTime(vol || 0.05, t);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+      o.connect(g); g.connect(audioCtx.destination);
+      o.start(t); o.stop(t + dur);
+    } catch (e) { /* silent */ }
+  }
+  function sndSpin()  { beep(220, .07, "square", .04); beep(330, .07, "square", .04, .08); beep(440, .07, "square", .04, .16); }
+  function sndStop()  { beep(180, .05, "square", .05); }
+  function sndWin()   { [523, 659, 784, 1046].forEach(function (f, i) { beep(f, .12, "square", .05, i * .09); }); }
+  function sndBig()   { [392, 523, 659, 784, 1046, 1318, 1568].forEach(function (f, i) { beep(f, .16, "square", .06, i * .1); }); }
+  function sndScatter() { [300, 380, 460, 380, 300, 520, 700].forEach(function (f, i) { beep(f, .1, "sawtooth", .035, i * .08); }); }
+
+  /* ---------- build grid ---------- */
+  var gridEl = $("grid"), cells = [], cellCv = [];
+  for (var r = 0; r < 3; r++) {
+    cells.push([]); cellCv.push([]);
+    for (var c = 0; c < 5; c++) {
+      var d = document.createElement("div"); d.className = "cell";
+      var cv = document.createElement("canvas"); cv.width = 96; cv.height = 96;
+      d.appendChild(cv); gridEl.appendChild(d);
+      cells[r].push(d); cellCv[r].push(cv);
+    }
+  }
+  var grid = SLOT.spinGrid(Math.random);
+  function paintGrid() {
+    for (var r = 0; r < 3; r++) for (var c = 0; c < 5; c++) drawSymbol(cellCv[r][c], grid[r][c]);
+  }
+  paintGrid();
+
+  /* ---------- formatting / meters ---------- */
+  function fmt(n) { return Math.floor(n).toString().replace(/\B(?=(\d{3})+(?!\d))/g, ","); }
+  function meters() {
+    $("mCredits").textContent = fmt(credits);
+    $("mBet").textContent = fmt(betPerLine * 15);
+    $("mWin").textContent = fmt(lastWin);
+    $("jackpotValue").textContent = fmt(jackpot);
+    $("fsMeter").style.display = freeSpins > 0 ? "" : "none";
+    $("mFs").textContent = freeSpins;
+    $("spinBtn").textContent = freeSpins > 0 ? "FREE SPIN" : "SPIN";
+    $("spinBtn").className = freeSpins > 0 ? "free" : "";
+    $("spinBtn").id = "spinBtn";
+    $("refillBtn").style.display = (credits < betPerLine * 15 && freeSpins === 0 && !spinning) ? "" : "none";
+  }
+  function say(txt, big) {
+    var m = $("message"); m.textContent = txt; m.className = big ? "big" : ""; m.id = "message";
+  }
+
+  /* ---------- progressive idle tick ---------- */
+  setInterval(function () { jackpot += 1; $("jackpotValue").textContent = fmt(jackpot); }, 2500);
+
+  /* ---------- win line overlay ---------- */
+  var overlay = $("lineOverlay");
+  function clearOverlay() {
+    overlay.innerHTML = "";
+    for (var r = 0; r < 3; r++) for (var c = 0; c < 5; c++) cells[r][c].classList.remove("win");
+  }
+  function showLine(win) {
+    var machine = $("machine"), gw = gridEl.offsetWidth, gh = gridEl.offsetHeight;
+    overlay.setAttribute("viewBox", "0 0 " + gw + " " + gh);
+    overlay.style.width = gw + "px"; overlay.style.height = gh + "px";
+    var line = SLOT.LINES[win.line], pts = [];
+    for (var c = 0; c < win.count; c++) {
+      var row = line[c];
+      var cell = cells[row][c];
+      pts.push((cell.offsetLeft - gridEl.offsetLeft + cell.offsetWidth / 2) + "," + (cell.offsetTop - gridEl.offsetTop + cell.offsetHeight / 2));
+      cell.classList.add("win");
+    }
+    var pl = document.createElementNS("http://www.w3.org/2000/svg", "polyline");
+    pl.setAttribute("points", pts.join(" "));
+    pl.setAttribute("fill", "none");
+    pl.setAttribute("stroke", "#ffe14d");
+    pl.setAttribute("stroke-width", "4");
+    pl.setAttribute("stroke-linejoin", "round");
+    pl.setAttribute("style", "filter:drop-shadow(0 0 5px #ff9d00)");
+    overlay.appendChild(pl);
+  }
+
+  /* ---------- spin flow ---------- */
+  function doSpin() {
+    if (spinning) return;
+    var isFree = freeSpins > 0;
+    var totalBet = betPerLine * 15;
+    if (!isFree) {
+      if (credits < totalBet) { say("NOT ENOUGH CREDITS — TAKE THE FREE REFILL, PILOT"); return; }
+      credits -= totalBet;
+      jackpot += Math.max(1, Math.round(totalBet * 0.04)); /* 4% of every bet feeds the pool */
+    } else {
+      freeSpins--;
+    }
+    spinning = true;
+    lastWin = 0;
+    clearOverlay();
+    $("spinBtn").disabled = true;
+    say(isFree ? "TRACTOR BEAM BONUS SPIN — WINS DOUBLED" : "FORMATION INBOUND…");
+    sndSpin();
+    meters();
+
+    var finalGrid = SLOT.spinGrid(Math.random);
+    var timers = [];
+    for (var c = 0; c < 5; c++) {
+      (function (col) {
+        for (var r = 0; r < 3; r++) cells[r][col].classList.add("spinning");
+        var iv = setInterval(function () {
+          for (var r = 0; r < 3; r++) drawSymbol(cellCv[r][col], SLOT.SYMBOLS[Math.floor(Math.random() * SLOT.SYMBOLS.length)]);
+        }, 70);
+        timers.push(iv);
+        setTimeout(function () {
+          clearInterval(iv);
+          for (var r = 0; r < 3; r++) {
+            cells[r][col].classList.remove("spinning");
+            drawSymbol(cellCv[r][col], finalGrid[r][col]);
+          }
+          sndStop();
+          if (col === 4) finishSpin(finalGrid, isFree);
+        }, 450 + col * 280);
+      })(c);
+    }
+  }
+
+  function finishSpin(finalGrid, wasFree) {
+    grid = finalGrid;
+    var res = SLOT.evaluate(finalGrid, betPerLine);
+    var mult = wasFree ? 2 : 1;
+    var win = (res.lineTotal + res.scatterWin) * mult;
+    var msgs = [];
+
+    if (res.jackpot) {
+      win += jackpot;
+      msgs.push("★ JACKPOT! 5× BOSS GALAGA — " + fmt(jackpot) + " CREDITS ★");
+      jackpot = 10000; /* reseed */
+      var jw = $("jackpotWrap"); jw.classList.remove("pulse"); void jw.offsetWidth; jw.classList.add("pulse");
+      sndBig();
+    } else if (win > 0) {
+      sndWin();
+    }
+    if (res.scatterCount >= 3) {
+      msgs.push("CHALLENGER ×" + res.scatterCount + " — TRACTOR BEAM BONUS! +5 FREE SPINS");
+      freeSpins += res.freeSpins;
+      var beam = $("beam"); beam.classList.remove("on"); void beam.offsetWidth; beam.classList.add("on");
+      sndScatter();
+    }
+    res.lineWins.forEach(function (w) {
+      if (!w.jackpot) msgs.push("LINE " + (w.line + 1) + ": " + w.count + "× " + w.symbol + " — " + fmt(w.amount * mult));
+      showLine(w);
+    });
+    if (res.jackpot) res.lineWins.forEach(function (w) { if (w.jackpot) showLine(w); });
+
+    credits += win;
+    lastWin = win;
+    spinning = false;
+    $("spinBtn").disabled = false;
+    if (win > 0) say(msgs.join("  ·  "), true);
+    else say(wasFree ? "BONUS SPIN — NO HIT. " + freeSpins + " LEFT" : "NO HIT — THE FORMATION HOLDS. SPIN AGAIN");
+    meters();
+
+    if (freeSpins > 0) setTimeout(function () { if (!spinning) doSpin(); }, 1400);
+  }
+
+  /* ---------- controls ---------- */
+  $("spinBtn").addEventListener("click", doSpin);
+  var betBtns = document.querySelectorAll(".betBtn");
+  betBtns.forEach(function (b) {
+    b.addEventListener("click", function () {
+      if (spinning) return;
+      betBtns.forEach(function (o) { o.classList.remove("sel"); });
+      b.classList.add("sel");
+      betPerLine = parseInt(b.getAttribute("data-bet"), 10);
+      beep(660, .05, "square", .04);
+      meters();
+    });
+  });
+  $("refillBtn").addEventListener("click", function () {
+    credits += 1000; say("THE GALAXY PROVIDES — +1,000 FREE CREDITS"); sndWin(); meters();
+  });
+  $("soundBtn").addEventListener("click", function () {
+    soundOn = !soundOn;
+    this.textContent = "SOUND: " + (soundOn ? "ON" : "OFF");
+    if (soundOn) sndWin();
+  });
+
+  /* ---------- panels ---------- */
+  function openPanel(id) { $(id).classList.add("open"); }
+  function closePanel(id) { $(id).classList.remove("open"); }
+  $("payBtn").addEventListener("click", function () { openPanel("payPanel"); });
+  $("helpBtn").addEventListener("click", function () { openPanel("helpPanel"); });
+  document.querySelectorAll("[data-close]").forEach(function (b) {
+    b.addEventListener("click", function () { closePanel(b.getAttribute("data-close")); });
+  });
+  document.querySelectorAll(".panel").forEach(function (p) {
+    p.addEventListener("click", function (e) { if (e.target === p) p.classList.remove("open"); });
+  });
+
+  /* paytable rows */
+  var order = ["BOSS", "WILD", "FIGHTER", "BUTTERFLY", "BEE", "CRAB", "DRAGONFLY", "STAR"];
+  var names = { BOSS: "Boss Galaga", WILD: "Flagship (WILD)", FIGHTER: "Star Fighter", BUTTERFLY: "Butterfly", BEE: "Bee", CRAB: "Crab", DRAGONFLY: "Dragonfly", STAR: "Star" };
+  var tbl = $("payTable");
+  order.forEach(function (sym) {
+    var tr = document.createElement("tr");
+    var td0 = document.createElement("td");
+    var cv = document.createElement("canvas"); cv.width = 96; cv.height = 96;
+    drawSymbol(cv, sym);
+    td0.appendChild(cv);
+    td0.appendChild(document.createTextNode(names[sym]));
+    tr.appendChild(td0);
+    [2, 3, 4].forEach(function (idx) {
+      var td = document.createElement("td");
+      td.textContent = (sym === "BOSS" && idx === 4) ? "JACKPOT" : SLOT.PAY[sym][idx];
+      tr.appendChild(td);
+    });
+    tbl.appendChild(tr);
+  });
+
+  /* line diagrams */
+  var diaWrap = $("lineDiagrams");
+  SLOT.LINES.forEach(function (line, li) {
+    var wrap = document.createElement("div"); wrap.className = "lineDia";
+    var cv = document.createElement("canvas"); cv.width = 100; cv.height = 60;
+    var x = cv.getContext("2d");
+    x.strokeStyle = "#26336e";
+    for (var i = 1; i < 5; i++) { x.beginPath(); x.moveTo(i * 20, 0); x.lineTo(i * 20, 60); x.stroke(); }
+    for (var j = 1; j < 3; j++) { x.beginPath(); x.moveTo(0, j * 20); x.lineTo(100, j * 20); x.stroke(); }
+    x.strokeStyle = "#ffe14d"; x.lineWidth = 2.5; x.beginPath();
+    line.forEach(function (row, col) {
+      var px = col * 20 + 10, py = row * 20 + 10;
+      if (col === 0) x.moveTo(px, py); else x.lineTo(px, py);
+    });
+    x.stroke();
+    x.fillStyle = "#ffe14d";
+    line.forEach(function (row, col) { x.beginPath(); x.arc(col * 20 + 10, row * 20 + 10, 3, 0, Math.PI * 2); x.fill(); });
+    wrap.appendChild(cv);
+    wrap.appendChild(document.createTextNode("LINE " + (li + 1)));
+    diaWrap.appendChild(wrap);
+  });
+
+  meters();
+})();
+</script>
+</body>
+</html>
