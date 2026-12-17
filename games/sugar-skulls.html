@@ -1,0 +1,1812 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>Sugar Skull Clock</title>
+<style>
+  html, body { margin:0; padding:0; background:#000; overflow:hidden; height:100%;
+    -webkit-user-select:none; user-select:none; -webkit-tap-highlight-color:transparent; }
+  #tank { position:absolute; left:0; top:0; display:block; }
+  /* The furniture: bare round pills, hairline outline, transparent
+     fill, NO scrims — the house grammar. Tap recalls, × dismisses,
+     6 s idle auto-hides. Resting state = the pure scene. */
+  #ctl { position:absolute; left:0; right:0; bottom:10px; display:flex;
+    justify-content:center; gap:8px; flex-wrap:wrap; z-index:5; }
+  #ctl[hidden] { display:none; }
+  #ctl button { font:600 12px/1 Georgia, serif; letter-spacing:2px; color:#e8dcc2;
+    background:rgba(0,0,0,0.25); border:1px solid rgba(232,220,194,0.55);
+    border-radius:999px; padding:8px 13px; }
+  #ctl button.on { color:#ffd977; border-color:#ffd977; }
+  #ctl button:active { color:#fff; }
+  /* The plain-words failure bell (Gate 4: no silent hangs). */
+  #bell { position:absolute; left:0; right:0; top:38%; z-index:9; display:none;
+    text-align:center; color:#f3ead8; font:600 17px/1.5 Georgia, serif;
+    letter-spacing:1px; padding:0 30px; }
+</style>
+</head>
+<body>
+<canvas id="tank"></canvas>
+<div id="ctl" hidden>
+  <button id="bClock" class="on">CLOCK</button>
+  <button id="bAnalog" class="on">ANALOG</button>
+  <button id="bDigital" class="on">DIGITAL</button>
+  <button id="bBig">BIG DIAL</button>
+  <button id="bStir">STIR</button>
+  <button id="bX">&#215;</button>
+</div>
+<div id="bell"></div>
+<script>
+"use strict";
+/* ============================================================
+   SUGAR SKULL CLOCK — FINAL VERSION (Dec 8, 2026).
+   Merry Pearson's commission, vc1's tank carried whole — the
+   black oil pool, the tattoo calaveras rising out of it, the
+   DRAMA ENGINE (all-sad summons the golden CHAMPION; too-happy
+   summons THE DEVIL) — with the owner's fold-in spec on top:
+   · ROSES ARE A LIVING CROP: they emerge spinning, graduate,
+     gain petals and OPEN — and they are the tank's power
+     economy. A skull that eats roses PHASE SHIFTS, stage by
+     stage, into a BIGGER, CHOMPIER skull (layered decoration,
+     the betta's plate grammar) and goes hunting flowers and
+     opposite-mood skulls; a powered skull's killing bite is a
+     HEAD CHEW, held and worried before the burst.
+   · EVERY SKULL IS A DIFFERENT VARIANT: eye orifices in six
+     shapes, scrollwork, pinstriping, forehead symbols, layered
+     tattoo decoration, sizes — no two alike.
+   · MOTION: rocking, spinning, turning sideways into profile
+     chomps, phase-shimmering out of the murky black-blue.
+   · THE CLOCK in both forms as vc1 laid it (digital under the
+     analog) PLUS the BIG DIAL button: the analog blown up with
+     the scrim gone — pure scene and a big dial.
+   Full resolution only (Gate 12): the scene draws directly on
+   the visible canvas at the glass's own pixels.
+   ============================================================ */
+var cv = document.getElementById('tank');
+var ctx = cv.getContext('2d');
+var W = 0, H = 0, DPR = 1;
+
+/* ---------- THE MEASURED FIT (betta vc4 pattern) ---------- */
+function fit() {
+  var w = 0, h = 0;
+  if (window.visualViewport) { w = Math.round(window.visualViewport.width); h = Math.round(window.visualViewport.height); }
+  if (!w || !h) { w = window.innerWidth; h = window.innerHeight; }
+  if (!w || !h) return;
+  DPR = window.devicePixelRatio || 1;
+  W = w; H = h;
+  cv.style.width = w + 'px'; cv.style.height = h + 'px';
+  cv.width = Math.round(w * DPR); cv.height = Math.round(h * DPR);
+  digiSprite = null; bannerSprite = null;
+}
+window.addEventListener('resize', fit);
+window.addEventListener('orientationchange', fit);
+if (window.visualViewport) window.visualViewport.addEventListener('resize', fit);
+
+/* ---------- small helpers ---------- */
+function rnd(a, b) { return a + Math.random() * (b - a); }
+function irnd(a, b) { return Math.floor(rnd(a, b + 1)); }
+function pick(arr) { return arr[Math.floor(Math.random() * arr.length)]; }
+function clamp(v, a, b) { return v < a ? a : (v > b ? b : v); }
+function lerp(a, b, t) { return a + (b - a) * t; }
+
+/* ---------- palettes (tattoo neon on bone) ---------- */
+var PALETTES = [
+  { petal:'#ff5da2', glow:'#ffd23e', accent:'#22d3ee', accent2:'#a78bfa', cheek:'#ff8fab' },
+  { petal:'#22d3ee', glow:'#ff5da2', accent:'#ffd23e', accent2:'#34d399', cheek:'#67e8f9' },
+  { petal:'#ffd23e', glow:'#f97316', accent:'#ff5da2', accent2:'#22d3ee', cheek:'#fcd34d' },
+  { petal:'#a78bfa', glow:'#22d3ee', accent:'#ff5da2', accent2:'#ffd23e', cheek:'#c4b5fd' },
+  { petal:'#34d399', glow:'#ffd23e', accent:'#f97316', accent2:'#ff5da2', cheek:'#6ee7b7' },
+  { petal:'#f97316', glow:'#ff5da2', accent:'#a78bfa', accent2:'#ffd23e', cheek:'#fdba74' }
+];
+var GOLD = { petal:'#ffe066', glow:'#fff3b0', accent:'#ffb703', accent2:'#ff5da2', cheek:'#ffe066' };
+var DEVILPAL = { petal:'#ef4444', glow:'#f97316', accent:'#991b1b', accent2:'#facc15', cheek:'#7f1d1d' };
+var BONE = '#f3ead8', BONE_DIM = '#cbbd9d', BONE_SHADE = '#8f8265';
+/* the rose crop's own colours — reds and pinks and one gold */
+var ROSE_COLS = [
+  ['#ff5da2', '#7f1d3a'], ['#e11d63', '#5f0f2a'], ['#f43f5e', '#881337'],
+  ['#fb7185', '#7f1d3a'], ['#ffd23e', '#92600a'], ['#f0abfc', '#701a75']
+];
+
+/* ---------- the rose (her motif, first-class) ----------
+   A spiralled tattoo rose in local space, r = radius.
+   open (0..1) graduates it: a bud is a tight spiral, an open
+   rose spreads its petals; layers (1..3) stacks petal rings
+   behind the face — the layered-decoration grammar. */
+function drawRose(c, x, y, r, colA, colB, rot, open, layers) {
+  open = open == null ? 1 : open;
+  layers = layers || 1;
+  c.save(); c.translate(x, y); c.rotate(rot || 0);
+  /* outer petal rings, one per layer past the first */
+  for (var L = layers - 1; L >= 1; L--) {
+    c.save();
+    c.globalAlpha *= 0.5;
+    c.fillStyle = colA;
+    var n = 5 + L * 2, rr = r * (0.78 + 0.16 * L) * (0.5 + 0.5 * open);
+    for (var i = 0; i < n; i++) {
+      var a = (i / n) * Math.PI * 2 + L * 0.45;
+      c.beginPath();
+      c.ellipse(Math.cos(a) * rr * 0.62, Math.sin(a) * rr * 0.62, rr * 0.5, rr * 0.32, a, 0, Math.PI * 2);
+      c.fill();
+    }
+    c.restore();
+  }
+  /* the face petals */
+  c.fillStyle = colA;
+  var pr = r * (0.45 + 0.55 * open);
+  for (var j = 0; j < 5; j++) {
+    var a2 = (j / 5) * Math.PI * 2;
+    c.beginPath();
+    c.ellipse(Math.cos(a2) * pr * 0.52, Math.sin(a2) * pr * 0.52, pr * 0.52, pr * 0.34, a2, 0, Math.PI * 2);
+    c.fill();
+  }
+  /* the spiral heart — tight in a bud, opened with the bloom */
+  c.strokeStyle = colB; c.lineWidth = Math.max(1, r * 0.09);
+  c.beginPath();
+  var turns = Math.PI * (2.2 + 2.4 * open);
+  for (var t = 0; t <= turns; t += 0.25) {
+    var sr = r * 0.62 * (1 - t / (Math.PI * 5.4)) * (0.35 + 0.65 * open);
+    var px = Math.cos(t) * sr, py = Math.sin(t) * sr;
+    if (t === 0) c.moveTo(px, py); else c.lineTo(px, py);
+  }
+  c.stroke();
+  c.restore();
+}
+function drawLeaf(c, x, y, r, rot, col) {
+  c.save(); c.translate(x, y); c.rotate(rot);
+  c.fillStyle = col;
+  c.beginPath();
+  c.moveTo(0, -r);
+  c.quadraticCurveTo(r * 0.9, 0, 0, r);
+  c.quadraticCurveTo(-r * 0.9, 0, 0, -r);
+  c.fill();
+  c.restore();
+}
+
+/* ---------- variant furniture: scrollwork, symbols, eyes ----------
+   The variant generator's drawing kit. Every skull is dealt a
+   hand from these decks at spawn (see newSkull). */
+function drawCurl(c, x, y, r, col, dir) {
+  /* a filigree spiral curl — tattoo scrollwork */
+  c.save(); c.translate(x, y); c.scale(dir, 1);
+  c.strokeStyle = col; c.lineWidth = 1.3;
+  c.beginPath();
+  for (var t = 0; t <= Math.PI * 3.4; t += 0.2) {
+    var rr = r * (1 - t / (Math.PI * 4.4));
+    var px = Math.cos(t) * rr, py = Math.sin(t) * rr;
+    if (t === 0) c.moveTo(px, py); else c.lineTo(px, py);
+  }
+  c.stroke();
+  c.beginPath(); c.arc(r * 0.9, r * 0.55, r * 0.16, 0, Math.PI * 2); c.fillStyle = col; c.fill();
+  c.restore();
+}
+function drawSymbol(c, kind, x, y, r, col) {
+  c.save(); c.translate(x, y);
+  c.fillStyle = col; c.strokeStyle = col;
+  if (kind === 'moon') {
+    var p = new Path2D();
+    p.arc(0, 0, r, 0, Math.PI * 2);
+    p.moveTo(r * 0.45 + r * 0.78, 0);
+    p.arc(r * 0.45, 0, r * 0.78, 0, Math.PI * 2);
+    c.fill(p, 'evenodd');
+  } else if (kind === 'star') {
+    c.beginPath();
+    for (var i = 0; i < 10; i++) {
+      var a = -Math.PI / 2 + i * Math.PI / 5, rad = i % 2 === 0 ? r : r * 0.48;
+      if (i === 0) c.moveTo(Math.cos(a) * rad, Math.sin(a) * rad); else c.lineTo(Math.cos(a) * rad, Math.sin(a) * rad);
+    }
+    c.closePath(); c.fill();
+  } else if (kind === 'cross') {
+    c.fillRect(-r * 0.26, -r, r * 0.52, r * 2);
+    c.fillRect(-r * 0.78, -r * 0.42, r * 1.56, r * 0.5);
+  } else if (kind === 'web') {
+    c.lineWidth = 1.1;
+    c.beginPath();
+    for (var w = -2; w <= 2; w++) {
+      var wa = w * 0.5;
+      c.moveTo(0, r * 0.7); c.lineTo(Math.sin(wa) * r, -Math.cos(wa) * r * 0.4 + r * 0.1);
+    }
+    c.moveTo(-r * 0.8, -r * 0.1); c.quadraticCurveTo(0, r * 0.35, r * 0.8, -r * 0.1);
+    c.moveTo(-r * 0.55, -r * 0.42); c.quadraticCurveTo(0, -r * 0.05, r * 0.55, -r * 0.42);
+    c.stroke();
+  } else if (kind === 'flame') {
+    c.beginPath();
+    c.moveTo(0, -r);
+    c.bezierCurveTo(r * 0.75, -r * 0.1, r * 0.55, r * 0.6, 0, r);
+    c.bezierCurveTo(-r * 0.55, r * 0.6, -r * 0.75, -r * 0.1, 0, -r);
+    c.fill();
+  } else { /* dots — a triangle of three */
+    var offs = [[0, -r * 0.55], [-r * 0.55, r * 0.45], [r * 0.55, r * 0.45]];
+    for (var d = 0; d < 3; d++) { c.beginPath(); c.arc(offs[d][0], offs[d][1], r * 0.3, 0, Math.PI * 2); c.fill(); }
+  }
+  c.restore();
+}
+var EYE_SHAPES = ['round', 'heart', 'star', 'diamond', 'petal', 'crescent'];
+var SYMBOLS = ['moon', 'star', 'cross', 'web', 'flame', 'dots'];
+function eyePath(ex, ey, r, shape) {
+  var p = new Path2D();
+  if (shape === 'heart') {
+    p.moveTo(ex, ey + r * 0.88);
+    p.bezierCurveTo(ex - r * 1.18, ey - r * 0.08, ex - r * 0.6, ey - r * 0.98, ex, ey - r * 0.32);
+    p.bezierCurveTo(ex + r * 0.6, ey - r * 0.98, ex + r * 1.18, ey - r * 0.08, ex, ey + r * 0.88);
+    p.closePath();
+  } else if (shape === 'star') {
+    for (var i = 0; i < 10; i++) {
+      var a = -Math.PI / 2 + i * Math.PI / 5, rad = i % 2 === 0 ? r : r * 0.52;
+      if (i === 0) p.moveTo(ex + Math.cos(a) * rad, ey + Math.sin(a) * rad);
+      else p.lineTo(ex + Math.cos(a) * rad, ey + Math.sin(a) * rad);
+    }
+    p.closePath();
+  } else if (shape === 'diamond') {
+    p.moveTo(ex, ey - r); p.lineTo(ex + r * 0.8, ey); p.lineTo(ex, ey + r); p.lineTo(ex - r * 0.8, ey);
+    p.closePath();
+  } else if (shape === 'petal') {
+    p.ellipse(ex, ey, r * 0.74, r, 0, 0, Math.PI * 2);
+  } else if (shape === 'crescent') {
+    p.arc(ex, ey, r, 0, Math.PI * 2);
+    p.moveTo(ex + r * 0.42 + r * 0.8, ey);
+    p.arc(ex + r * 0.42, ey, r * 0.8, 0, Math.PI * 2);
+  } else { /* round */
+    p.arc(ex, ey, r, 0, Math.PI * 2);
+  }
+  return p;
+}
+
+/* ---------- the skull ----------
+   Local space: width 100 (x -50..50), height ~118 (y -58..60).
+   Cranium silhouette is a Path2D so chomp bites can be clipped
+   out of the face with evenodd circles — a face being eaten is
+   drawn with pieces genuinely missing. The jaw is a separate
+   piece: it chatters, laughs, and opens wide to chomp. */
+function craniumPath() {
+  var p = new Path2D();
+  p.moveTo(-37, 16);
+  p.bezierCurveTo(-46, 2, -45, -26, -30, -42);
+  p.bezierCurveTo(-16, -56, 16, -56, 30, -42);
+  p.bezierCurveTo(45, -26, 46, 2, 37, 16);
+  p.bezierCurveTo(33, 24, 28, 27, 24, 28);
+  p.lineTo(-24, 28);
+  p.bezierCurveTo(-28, 27, -33, 24, -37, 16);
+  p.closePath();
+  return p;
+}
+var CRANIUM = null; // built lazily (Path2D in scope at first draw)
+
+function drawSkull(c, s, now) {
+  if (!CRANIUM) CRANIUM = craniumPath();
+  var pal = s.pal;
+  var jawOpen = s.jawOpen || 0;              // 0 shut .. 1 wide
+  var jawChatter = s.jawChatter || 0;        // px oscillation
+  var jawY = jawOpen * 13 + jawChatter;
+  c.save();
+  c.translate(s.x, s.y);
+  c.rotate(s.rot || 0);
+  var sc = s.scale * (s.riseT < 1 ? (0.35 + 0.65 * s.riseT) : 1);
+  /* turning sideways: the profile squash of the chomp */
+  var prof = s.profile || 0;
+  c.scale(sc * (1 - 0.38 * prof), sc);
+  var alphaNow = (s.alpha == null ? 1 : s.alpha) * (s.fade == null ? 1 : s.fade);
+  /* phase shimmer — spawning and phase-shifting skulls shimmer
+     out of the murky black-blue before they are solid */
+  if (s.riseT < 1 || s.state === 'shift') {
+    alphaNow *= 0.72 + 0.28 * Math.sin(now / 70 + s.seed);
+    c.save();
+    var sh = c.createRadialGradient(0, 0, 6, 0, 0, 86);
+    var shCol = s.kind === 'devil' ? '239,68,68' : (s.kind === 'champion' ? '255,210,62' : '167,139,250');
+    sh.addColorStop(0, 'rgba(' + shCol + ',' + (0.30 + 0.14 * Math.sin(now / 90)) + ')');
+    sh.addColorStop(1, 'rgba(' + shCol + ',0)');
+    c.fillStyle = sh;
+    c.beginPath(); c.arc(0, 0, 86, 0, Math.PI * 2); c.fill();
+    c.restore();
+  }
+  c.globalAlpha = alphaNow;
+
+  /* horns — the devil only */
+  if (s.kind === 'devil') {
+    c.fillStyle = '#1c1518';
+    c.strokeStyle = '#ef4444'; c.lineWidth = 2;
+    for (var sgn = -1; sgn <= 1; sgn += 2) {
+      c.beginPath();
+      c.moveTo(sgn * 26, -40);
+      c.quadraticCurveTo(sgn * 46, -58, sgn * 40, -78);
+      c.quadraticCurveTo(sgn * 30, -60, sgn * 18, -48);
+      c.closePath(); c.fill(); c.stroke();
+    }
+  }
+  /* halo — the champion only */
+  if (s.kind === 'champion') {
+    c.save();
+    c.strokeStyle = 'rgba(255,224,102,0.95)'; c.lineWidth = 4;
+    c.shadowColor = '#ffd23e'; c.shadowBlur = 16;
+    c.beginPath(); c.ellipse(0, -64 + Math.sin(now / 300) * 2, 26, 8, 0, 0, Math.PI * 2); c.stroke();
+    c.restore();
+  }
+
+  /* --- cranium, clipped by the bites taken out of it --- */
+  c.save();
+  var clip = new Path2D();
+  clip.addPath(CRANIUM);
+  for (var bi = 0; bi < s.bites.length; bi++) {
+    var b = s.bites[bi];
+    clip.moveTo(b.x + b.r, b.y);
+    clip.arc(b.x, b.y, b.r, 0, Math.PI * 2);
+  }
+  c.clip(clip, 'evenodd');
+  /* bone body with value falloff: lit core, shaded rim — and a
+     notch more dimension in this cut: a warm under-shadow low
+     on the bone and a soft highlight high left */
+  var g = c.createRadialGradient(-12, -22, 8, 0, 0, 74);
+  if (s.kind === 'devil') { g.addColorStop(0, '#4a3436'); g.addColorStop(0.75, '#2a1e20'); g.addColorStop(1, '#171113'); }
+  else if (s.kind === 'champion') { g.addColorStop(0, '#fff6cf'); g.addColorStop(0.7, '#f7d774'); g.addColorStop(1, '#c9962e'); }
+  else { g.addColorStop(0, '#fbf5e6'); g.addColorStop(0.55, '#f6efdb'); g.addColorStop(0.8, BONE); g.addColorStop(1, '#d9cba6'); }
+  c.fillStyle = g;
+  c.fill(CRANIUM);
+  var shade = c.createLinearGradient(0, -10, 0, 60);
+  shade.addColorStop(0, 'rgba(120,90,40,0)');
+  shade.addColorStop(1, 'rgba(120,90,40,0.20)');
+  c.fillStyle = shade; c.fill(CRANIUM);
+  c.save();
+  c.globalAlpha *= 0.10;
+  c.fillStyle = '#ffffff';
+  c.beginPath(); c.ellipse(-17, -31, 17, 10, -0.5, 0, Math.PI * 2); c.fill();
+  c.restore();
+  /* cranium crack lines — tattoo line work */
+  c.strokeStyle = s.kind === 'devil' ? 'rgba(239,68,68,0.65)' : 'rgba(90,74,44,0.5)';
+  c.lineWidth = 1.4;
+  c.beginPath();
+  c.moveTo(-8, -54); c.lineTo(-4, -38); c.lineTo(-10, -26);
+  c.moveTo(20, -50); c.lineTo(16, -36);
+  c.stroke();
+  /* rim line */
+  c.strokeStyle = s.kind === 'devil' ? '#0d0a0b' : BONE_SHADE; c.lineWidth = 2.2;
+  c.stroke(CRANIUM);
+
+  /* --- the variant layer: scrollwork, pinstriping, symbols ---
+     dealt at spawn, grown with the power-up stages */
+  if (s.scroll) {
+    drawCurl(c, -31, -33, 6.5, pal.accent2, 1);
+    drawCurl(c, 31, -33, 6.5, pal.accent2, -1);
+    if (s.stage >= 1) { drawCurl(c, -35, 6, 5, pal.accent, 1); drawCurl(c, 35, 6, 5, pal.accent, -1); }
+  }
+  if (s.pins) {
+    c.save();
+    c.strokeStyle = pal.accent; c.globalAlpha *= 0.6; c.lineWidth = 1.1;
+    c.beginPath(); c.ellipse(0, -2, 40, 49, 0, Math.PI * 1.12, Math.PI * 1.88); c.stroke();
+    c.beginPath(); c.ellipse(0, -2, 35.5, 44, 0, Math.PI * 1.16, Math.PI * 1.84); c.stroke();
+    c.restore();
+  }
+  if (s.symbol) drawSymbol(c, s.symbol, 0, -47.5, 4.4, pal.accent);
+
+  /* forehead rose — the big one, layered by decor stage */
+  drawRose(c, 0, -33, 11.5, pal.petal, pal.accent, s.seed * 2.1, 1, s.decor);
+  /* dot arc over the brow */
+  c.fillStyle = pal.accent2;
+  for (var di = -3; di <= 3; di++) {
+    var da = di * 0.21;
+    c.beginPath();
+    c.arc(Math.sin(da) * 34, -Math.cos(da) * 34 - 8, 1.9, 0, Math.PI * 2);
+    c.fill();
+  }
+  /* temple roses: the seeded few are born with them; EVERY
+     skull grows them at stage 1 — decoration accretes */
+  if (s.templeRose || s.stage >= 1) {
+    drawRose(c, -39, -14, 6.5, pal.accent, pal.petal, s.seed, 1, 1);
+    drawRose(c, 39, -14, 6.5, pal.accent, pal.petal, s.seed + 1.3, 1, 1);
+  }
+
+  /* --- eye sockets: petal rings around a shaped orifice --- */
+  var droop = clamp((s.mood === 'sad' ? 0.45 : 0) + (s.eaten * 0.35), 0, 0.9);
+  for (var e = -1; e <= 1; e += 2) {
+    var ex = e * 20, ey = -6;
+    /* petals */
+    var flare = 1 + (s.petalFlare || 0) * 0.35;
+    for (var pi = 0; pi < 8; pi++) {
+      var pa = (pi / 8) * Math.PI * 2 + s.seed;
+      c.fillStyle = pal.petal;
+      c.beginPath();
+      c.ellipse(ex + Math.cos(pa) * 12.5 * flare, ey + Math.sin(pa) * 12.5 * flare,
+        5.6 * flare, 3.6 * flare, pa, 0, Math.PI * 2);
+      c.fill();
+    }
+    /* the orifice itself — this variant's shape */
+    var shape = s.kind === 'normal' ? s.eyeShape : 'round';
+    c.fillStyle = s.kind === 'devil' ? '#160b0b' : '#241a12';
+    c.fill(eyePath(ex, ey, 10.5, shape), shape === 'crescent' ? 'evenodd' : 'nonzero');
+    /* lit centre */
+    c.save();
+    c.shadowColor = pal.glow; c.shadowBlur = 9;
+    c.fillStyle = pal.glow;
+    c.beginPath(); c.arc(ex, ey, 4.4, 0, Math.PI * 2); c.fill();
+    c.restore();
+    /* sad droop: a bone lid over the top of the socket */
+    if (droop > 0.03) {
+      c.fillStyle = s.kind === 'devil' ? '#2a1e20' : BONE;
+      c.beginPath();
+      c.ellipse(ex, ey - 10.5 + droop * 11, 11.5, 6.5, 0, Math.PI, Math.PI * 2);
+      c.fill();
+      c.strokeStyle = 'rgba(90,74,44,0.6)'; c.lineWidth = 1.2;
+      c.beginPath(); c.ellipse(ex, ey - 10.5 + droop * 11, 11.5, 6.5, 0, Math.PI * 0.15, Math.PI * 0.85); c.stroke();
+    }
+    /* the devil's slanted brow */
+    if (s.kind === 'devil') {
+      c.strokeStyle = '#ef4444'; c.lineWidth = 3;
+      c.beginPath(); c.moveTo(ex - e * 12, ey - 17); c.lineTo(ex + e * 11, ey - 11); c.stroke();
+    }
+    /* a sad tear, tracked down the cheek */
+    if (s.mood === 'sad' && s.kind === 'normal') {
+      c.fillStyle = 'rgba(103,232,249,0.85)';
+      var ty = ey + 12 + ((now / 26 + s.seed * 40) % 22);
+      c.beginPath(); c.ellipse(ex, ty, 2.1, 3.4, 0, 0, Math.PI * 2); c.fill();
+    }
+  }
+
+  /* heart nose */
+  c.fillStyle = pal.accent;
+  c.beginPath();
+  c.moveTo(0, 20);
+  c.bezierCurveTo(-9, 10, -6, 2, 0, 6);
+  c.bezierCurveTo(6, 2, 9, 10, 0, 20);
+  c.fill();
+  /* cheek swirls + blush */
+  for (var k = -1; k <= 1; k += 2) {
+    c.strokeStyle = pal.accent2; c.lineWidth = 1.7;
+    c.beginPath();
+    c.arc(k * 31, 17, 5.5, k > 0 ? Math.PI * 0.2 : Math.PI * 0.9, k > 0 ? Math.PI * 1.5 : Math.PI * 2.2);
+    c.stroke();
+    if (s.mood === 'happy') {
+      c.fillStyle = pal.cheek; c.globalAlpha *= 0.5;
+      c.beginPath(); c.ellipse(k * 30, 13, 7, 4.4, 0, 0, Math.PI * 2); c.fill();
+      c.globalAlpha /= 0.5;
+    }
+  }
+  c.restore(); /* unclip */
+
+  /* --- the jaw: separate piece, carries the mouth --- */
+  c.save();
+  c.translate(prof * 7, jawY);
+  var jaw = new Path2D();
+  jaw.moveTo(-25, 24);
+  jaw.lineTo(25, 24);
+  jaw.bezierCurveTo(27, 40, 22, 52, 10, 56);
+  jaw.lineTo(-10, 56);
+  jaw.bezierCurveTo(-22, 52, -27, 40, -25, 24);
+  jaw.closePath();
+  var jg = c.createLinearGradient(0, 24, 0, 58);
+  if (s.kind === 'devil') { jg.addColorStop(0, '#33262a'); jg.addColorStop(1, '#171113'); }
+  else if (s.kind === 'champion') { jg.addColorStop(0, '#f7d774'); jg.addColorStop(1, '#d9a83e'); }
+  else { jg.addColorStop(0, BONE); jg.addColorStop(1, '#d9cba6'); }
+  c.fillStyle = jg; c.fill(jaw);
+  c.strokeStyle = s.kind === 'devil' ? '#0d0a0b' : BONE_SHADE; c.lineWidth = 2; c.stroke(jaw);
+  /* jaw pinstripe — the variant layer reaches the jaw */
+  if (s.pins) {
+    c.strokeStyle = pal.accent; c.globalAlpha *= 0.55; c.lineWidth = 1;
+    c.beginPath();
+    c.moveTo(-19, 47); c.quadraticCurveTo(0, 55, 19, 47);
+    c.stroke();
+    c.globalAlpha /= 0.55;
+  }
+  /* the mouth: grin up for happy, down for sad, jagged for the devil */
+  var mouthY = 33, curve = s.mood === 'happy' ? -7 : 7;
+  if (s.kind === 'devil') curve = -8;
+  c.strokeStyle = s.kind === 'devil' ? '#0d0a0b' : '#5a4a2c'; c.lineWidth = 2.4;
+  c.beginPath();
+  c.moveTo(-19, mouthY - (s.mood === 'happy' || s.kind === 'devil' ? 2 : -2));
+  c.quadraticCurveTo(0, mouthY + curve + jawOpen * 6, 19, mouthY - (s.mood === 'happy' || s.kind === 'devil' ? 2 : -2));
+  c.stroke();
+  /* teeth */
+  c.lineWidth = 1.5;
+  if (s.kind === 'devil') {
+    c.fillStyle = '#f3ead8';
+    for (var ti = -3; ti <= 3; ti++) {
+      var tx = ti * 5.4, th = (ti % 2 === 0) ? 8 : 5.5;
+      c.beginPath();
+      c.moveTo(tx - 2.4, mouthY + 1); c.lineTo(tx + 2.4, mouthY + 1); c.lineTo(tx, mouthY + 1 + th);
+      c.closePath(); c.fill();
+    }
+  } else {
+    c.strokeStyle = 'rgba(90,74,44,0.75)';
+    for (var tj = -3; tj <= 3; tj++) {
+      if (tj === 0) continue;
+      var jx = tj * 5.6;
+      c.beginPath();
+      c.moveTo(jx, mouthY - 4 + Math.abs(tj) * (curve > 0 ? 0.8 : -0.4));
+      c.lineTo(jx, mouthY + 5 + jawOpen * 4);
+      c.stroke();
+    }
+    /* fangs — a powered skull is a CHOMPIER skull */
+    if (s.stage >= 1) {
+      c.fillStyle = '#fbf5e6';
+      var fangL = 5 + s.stage * 2.2;
+      for (var fk = -1; fk <= 1; fk += 2) {
+        var fx = fk * 15;
+        c.beginPath();
+        c.moveTo(fx - 2.6, mouthY - 1); c.lineTo(fx + 2.6, mouthY - 1); c.lineTo(fx, mouthY - 1 + fangL);
+        c.closePath(); c.fill();
+      }
+    }
+  }
+  /* chin flower */
+  drawRose(c, 0, 49, 5.6, pal.accent2, pal.petal, s.seed * 3.7, 1, 1);
+  /* stage-2 jaw roses — the last layer of the growth */
+  if (s.stage >= 2) {
+    drawRose(c, -24, 44, 4.2, pal.petal, pal.accent, s.seed * 1.3, 1, 1);
+    drawRose(c, 24, 44, 4.2, pal.petal, pal.accent, s.seed * 2.9, 1, 1);
+  }
+  c.restore();
+
+  c.restore(); /* untranslate */
+}
+
+/* ============================================================
+   THE SIMULATION
+   ============================================================ */
+var TARGET_POP = 9, MAX_POP = 12;
+var skulls = [];        // alive
+var roses = [];         // the living crop
+var particles = [];     // petals, sparkles, embers, drips
+var bubbles = [];       // oil-pool bubbles
+var motes = [];         // void dust
+var spawnTimer = 0.5;
+var roseTimer = 1.2;
+var globalChompCd = 0;
+var stirWave = 0;
+/* roses eaten to climb: stage 0->1 at 2, stage 1->2 at 5 total */
+var STAGE_AT = [2, 5];
+
+var drama = {
+  mode: 'roam',           // 'roam' | 'champion' | 'devil'
+  sadHold: 0, happyHold: 0,
+  actor: null,            // the champion / devil skull object
+  queue: [],              // victims, in hunt order
+  converted: 0,
+  phase: 'rise',          // rise | hunt | feast | sink
+  phaseT: 0
+};
+var stats = { chomps: 0, bursts: 0, championRuns: 0, devilRuns: 0,
+              rosesEaten: 0, powerups: 0, headChews: 0,
+              jitterVisits: 0, startles: 0 };
+
+function poolY() { return H * 0.80; }
+function poolSurf(x, now) {
+  return poolY() + Math.sin(x * 0.021 + now / 700) * 3.2 + Math.sin(x * 0.047 - now / 430) * 1.8;
+}
+
+function newSkull(opts) {
+  opts = opts || {};
+  var depth = opts.depth != null ? opts.depth : irnd(0, 2);
+  var baseScale = [0.52, 0.78, 1.08][depth] * clamp(Math.min(W, H) / 400, 0.6, 1.6);
+  baseScale *= rnd(0.85, 1.18); /* sizes vary — no two alike */
+  var s = {
+    kind: opts.kind || 'normal',
+    mood: opts.mood || (Math.random() < 0.5 ? 'happy' : 'sad'),
+    pal: opts.pal || pick(PALETTES),
+    x: opts.x != null ? opts.x : rnd(W * 0.14, W * 0.86),
+    y: 0, depth: depth,
+    baseScale: baseScale,
+    scale: baseScale * (opts.kind === 'champion' ? 1.4 : (opts.kind === 'devil' ? 1.3 : 1)),
+    alpha: [0.72, 0.9, 1][depth],
+    seed: rnd(0, 100),
+    templeRose: Math.random() < 0.4,
+    /* --- the variant hand, dealt at spawn --- */
+    eyeShape: pick(EYE_SHAPES),
+    scroll: Math.random() < 0.55,
+    pins: Math.random() < 0.45,
+    symbol: Math.random() < 0.6 ? pick(SYMBOLS) : null,
+    decor: 1,
+    /* --- the growth --- */
+    stage: 0, rosesEaten: 0,
+    profile: 0, spinDir: 1,
+    rot: 0, swayPh: rnd(0, 6.28), swayAmp: rnd(0.02, 0.05),
+    vx: rnd(-6, 6), vy: 0,
+    homeY: 0,
+    riseT: 0, state: 'rise', stateT: 0,
+    jawOpen: 0, jawChatter: 0, petalFlare: 0,
+    eaten: 0, bites: [],
+    target: null, seekTarget: null, prey: null, predator: null, startleCd: 0,
+    onBite: null, onDevour: null, afterChew: null,
+    laughNext: rnd(4, 14), freakNext: rnd(7, 20),
+    fade: 1, dead: false
+  };
+  s.y = poolSurf(s.x, performance.now()) + 26;
+  s.homeY = [rnd(H * 0.12, H * 0.55), rnd(H * 0.18, H * 0.62), rnd(H * 0.38, H * 0.68)][depth];
+  if (opts.y != null) { s.y = opts.y; s.riseT = 1; s.state = 'roam'; }
+  return s;
+}
+
+function burst(s, kind) {
+  var n = kind === 'ember' ? 16 : 14;
+  for (var i = 0; i < n; i++) {
+    particles.push({
+      kind: kind, x: s.x + rnd(-16, 16) * s.scale, y: s.y + rnd(-20, 20) * s.scale,
+      vx: rnd(-46, 46), vy: rnd(-66, -8), rot: rnd(0, 6.28), vr: rnd(-3, 3),
+      life: rnd(0.7, 1.5), t: 0, r: rnd(2.4, 5.4) * s.scale,
+      col: kind === 'ember' ? pick(['#f97316', '#ef4444', '#facc15']) : s.pal.petal,
+      col2: s.pal.accent
+    });
+  }
+  stats.bursts++;
+}
+
+/* a death, whole: burst, the callbacks, and — for a powered
+   skull — its roses spill back into the crop */
+function killVictim(attacker, v) {
+  if (v.dead) return;
+  v.dead = true;
+  burst(v, attacker && attacker.kind === 'devil' ? 'ember' : 'petal');
+  for (var i = 0; i < v.stage; i++) {
+    var nr = newRose({ x: v.x + rnd(-26, 26), y: v.y + rnd(-14, 14), age: rnd(3, 6), depth: v.depth });
+    roses.push(nr);
+  }
+  if (attacker && attacker.onDevour) { var g = attacker.onDevour; attacker.onDevour = null; g(v); }
+}
+
+/* ============================================================
+   THE ROSE CROP — spawned from the pool's edge, they emerge
+   SPINNING, graduate (bud -> opening -> open), gain petals and
+   open; they are food, decoration, and the power economy.
+   ============================================================ */
+function newRose(opts) {
+  opts = opts || {};
+  var depth = opts.depth != null ? opts.depth : irnd(0, 2);
+  var cols = pick(ROSE_COLS);
+  var r = {
+    x: opts.x != null ? opts.x : rnd(W * 0.1, W * 0.9),
+    y: 0, depth: depth,
+    homeY: opts.y != null ? opts.y : [rnd(H * 0.14, H * 0.5), rnd(H * 0.2, H * 0.6), rnd(H * 0.36, H * 0.66)][depth],
+    rTarget: rnd(9, 16) * [0.6, 0.85, 1.15][depth] * clamp(Math.min(W, H) / 400, 0.6, 1.6),
+    age: opts.age != null ? opts.age : 0,
+    open: 0, grow: 0.3,
+    rot: rnd(0, 6.28), vr: rnd(2.2, 3.4) * (Math.random() < 0.5 ? -1 : 1),
+    swayPh: rnd(0, 6.28),
+    colA: cols[0], colB: cols[1],
+    alpha: [0.75, 0.9, 1][depth],
+    fade: 1, dead: false
+  };
+  r.y = opts.y != null ? opts.y : poolSurf(r.x, performance.now()) + 8;
+  return r;
+}
+function roseStage(r) { return r.age < 2.5 ? 'bud' : (r.age < 6.5 ? 'opening' : 'open'); }
+function updateRose(r, dt, now) {
+  r.age += dt;
+  /* graduation: spin fast out of the murk, settle to a slow turn */
+  r.vr *= (1 - dt * 0.55);
+  if (Math.abs(r.vr) < 0.16) r.vr = 0.16 * Math.sign(r.vr || 1);
+  r.rot += r.vr * dt;
+  r.grow = clamp(0.3 + r.age / 5 * 0.7, 0.3, 1);
+  r.open = r.age < 2.5 ? lerp(0.12, 0.45, r.age / 2.5)
+         : r.age < 6.5 ? lerp(0.45, 0.9, (r.age - 2.5) / 4)
+         : lerp(0.9, 1, clamp((r.age - 6.5) / 3, 0, 1));
+  /* rise from the pool's edge to home water, then drift */
+  if (r.y > r.homeY + 3) r.y -= dt * 16;
+  else {
+    r.y = r.homeY + Math.sin(now / 1500 + r.swayPh) * 5;
+    r.x += Math.sin(now / 2100 + r.swayPh * 2) * 5 * dt;
+  }
+  /* a rose's season ends: it sheds its petals and is gone */
+  if (r.age > 27) {
+    r.fade -= dt / 2;
+    if (r.fade <= 0) {
+      r.dead = true;
+      for (var i = 0; i < 6; i++) {
+        particles.push({ kind: 'petal', x: r.x + rnd(-6, 6), y: r.y + rnd(-6, 6),
+          vx: rnd(-30, 30), vy: rnd(-30, 4), rot: rnd(0, 6.28), vr: rnd(-3, 3),
+          life: rnd(0.6, 1.1), t: 0, r: rnd(2.2, 4.4), col: r.colA, col2: r.colB });
+      }
+    }
+  }
+}
+function drawRoseBush(c, r, now) {
+  c.save();
+  c.translate(r.x, r.y);
+  c.globalAlpha = r.alpha * r.fade;
+  var rr = r.rTarget * r.grow;
+  /* leaves ride under an opening bloom */
+  if (r.open > 0.4) {
+    drawLeaf(c, -rr * 0.95, rr * 0.55, rr * 0.5, -0.8, '#14532d');
+    drawLeaf(c, rr * 0.95, rr * 0.55, rr * 0.5, 0.8, '#166534');
+  }
+  drawRose(c, 0, 0, rr, r.colA, r.colB, r.rot, r.open, r.open > 0.75 ? 2 : 1);
+  c.restore();
+}
+
+/* ---------- skull behaviour ---------- */
+function updateSkull(s, dt, now) {
+  s.stateT += dt;
+  /* profile eases in for the chomp, out for the roam */
+  var profT = (s.state === 'lunge' || s.state === 'headchew') ? 1 : 0;
+  s.profile += (profT - (s.profile || 0)) * Math.min(1, dt * 6);
+  /* jaw easing */
+  var jawTarget = 0;
+  if (s.state === 'lunge') jawTarget = 1;
+  if (s.state === 'chew' || s.state === 'headchew') { s.jawOpen = 0.45 + Math.sin(s.stateT * (s.state === 'headchew' ? 30 : 26)) * 0.4; }
+  else s.jawOpen += (jawTarget - s.jawOpen) * Math.min(1, dt * 10);
+  s.jawChatter = (s.state === 'freak' || s.state === 'laugh')
+    ? Math.sin(now / 24) * (s.state === 'freak' ? 1.6 : 2.6) : 0;
+  s.petalFlare = Math.max(0, (s.petalFlare || 0) - dt * 2);
+
+  switch (s.state) {
+    case 'rise':
+      s.riseT += dt / 1.5;
+      s.y -= dt * (poolSurf(s.x, now) + 30 - s.homeY > 0 ? (s.y - s.homeY) * 0.9 + 14 : 20) * 0.6;
+      if (Math.random() < dt * 7) {
+        particles.push({ kind: 'drip', x: s.x + rnd(-24, 24) * s.scale, y: s.y + 40 * s.scale,
+          vx: 0, vy: rnd(8, 30), rot: 0, vr: 0, life: 0.8, t: 0, r: rnd(1.6, 3.2), col: '#0a0a12', col2: '#3b2d4d' });
+      }
+      if (s.riseT >= 1 && s.y <= s.homeY + 4) { s.riseT = 1; s.y = s.homeY; s.state = 'roam'; s.stateT = 0; }
+      break;
+    case 'roam': {
+      /* a powered skull drifts toward its opposite number */
+      if (s.kind === 'normal' && s.stage >= 1 && drama.mode === 'roam') {
+        var prey = null, pd = 1e9;
+        for (var pi2 = 0; pi2 < skulls.length; pi2++) {
+          var o = skulls[pi2];
+          if (o === s || o.kind !== 'normal' || o.dead || o.mood === s.mood) continue;
+          var dd = Math.hypot(o.x - s.x, o.y - s.y);
+          if (dd < pd) { pd = dd; prey = o; }
+        }
+        if (prey) s.vx += clamp((prey.x - s.x) * 0.02, -3.5, 3.5) * dt * 8;
+      }
+      s.x += s.vx * dt + Math.sin(now / 1600 + s.swayPh) * 6 * dt;
+      s.y = s.homeY + Math.sin(now / 1300 + s.swayPh * 2) * 7;
+      /* rocking — bigger for the powered, they swagger */
+      s.rot = Math.sin(now / 1900 + s.swayPh) * s.swayAmp * (3 + s.stage * 1.6);
+      if (s.x < s.scale * 50) s.vx = Math.abs(s.vx) + 2;
+      if (s.x > W - s.scale * 50) s.vx = -Math.abs(s.vx) - 2;
+      s.vx = clamp(s.vx + rnd(-3, 3) * dt, -11, 11);
+      if (s.kind === 'normal') {
+        s.laughNext -= dt; s.freakNext -= dt;
+        if (s.laughNext <= 0) { s.state = 'laugh'; s.stateT = 0; s.laughNext = rnd(6, 16); }
+        else if (s.freakNext <= 0) { s.state = 'freak'; s.stateT = 0; s.freakNext = rnd(9, 22); s.petalFlare = 1; }
+        else if (Math.random() < dt * 0.045) { s.state = 'spin'; s.stateT = 0; s.spinDir = Math.random() < 0.5 ? -1 : 1; }
+        else roamDecide(s, dt);
+      }
+      break;
+    }
+    case 'spin':
+      s.rot = s.spinDir * Math.PI * 2 * (s.stateT / 0.85);
+      s.y = s.homeY + Math.sin(now / 1300 + s.swayPh * 2) * 7 - Math.sin(s.stateT / 0.85 * Math.PI) * 5;
+      if (s.stateT > 0.85) { s.state = 'roam'; s.stateT = 0; s.rot = 0; }
+      break;
+    case 'seek': {
+      var t = s.seekTarget;
+      if (!t || t.dead || (t.kind !== undefined && t.state === 'sink')) { s.state = 'roam'; s.stateT = 0; s.seekTarget = null; break; }
+      var dx = t.x - s.x, dy = t.y - s.y, d = Math.hypot(dx, dy) || 1;
+      var sp = 165 * s.scale;
+      s.x += dx / d * sp * dt; s.y += dy / d * sp * dt;
+      s.rot = clamp(dx * 0.001, -0.16, 0.16);
+      var isRose = t.colA !== undefined;
+      if (isRose) {
+        if (d < s.scale * 46 + t.rTarget) {
+          /* EAT THE ROSE */
+          t.dead = true;
+          for (var ri = 0; ri < 7; ri++) {
+            particles.push({ kind: 'petal', x: t.x + rnd(-6, 6), y: t.y + rnd(-6, 6),
+              vx: rnd(-36, 36), vy: rnd(-44, 0), rot: rnd(0, 6.28), vr: rnd(-3, 3),
+              life: rnd(0.5, 1), t: 0, r: rnd(2.2, 4.6), col: t.colA, col2: t.colB });
+          }
+          s.rosesEaten++; stats.rosesEaten++;
+          s.seekTarget = null;
+          s.state = 'chew'; s.stateT = 0;
+          s.afterChew = function () { maybeShift(s); };
+        }
+      } else {
+        if (d < (s.scale + t.scale) * 52) {
+          s.seekTarget = null;
+          s.state = 'lunge'; s.stateT = 0; s.target = t;
+          globalChompCd = 1.2;
+        }
+      }
+      break;
+    }
+    case 'shift': {
+      /* THE PHASE SHIFT: shimmer, pulse, and come back bigger */
+      var pulse = Math.sin(s.stateT / 0.9 * Math.PI);
+      s.scale = s.baseScale * Math.pow(1.22, s.stage) * (1 + pulse * 0.13);
+      if (Math.random() < dt * 22) {
+        particles.push({ kind: 'spark', x: s.x + rnd(-40, 40) * s.scale, y: s.y + rnd(-46, 46) * s.scale,
+          vx: rnd(-8, 8), vy: rnd(-16, -4), rot: 0, vr: 0, life: rnd(0.3, 0.6), t: 0,
+          r: rnd(3, 6.5), col: s.pal.glow, col2: s.pal.accent });
+      }
+      if (s.stateT > 0.9) {
+        s.stage++;
+        s.decor = Math.min(3, s.stage + 1);
+        s.scale = s.baseScale * Math.pow(1.22, s.stage);
+        stats.powerups++;
+        s.state = 'roam'; s.stateT = 0;
+      }
+      break;
+    }
+    case 'laugh':
+      s.y = s.homeY + Math.sin(now / 1300 + s.swayPh * 2) * 7 - Math.abs(Math.sin(s.stateT * 11)) * 6;
+      s.rot = Math.sin(s.stateT * 13) * 0.05;
+      if (s.stateT > 1.3) { s.state = 'roam'; s.stateT = 0; }
+      break;
+    case 'freak':
+      s.x += rnd(-26, 26) * dt * 3;
+      s.rot = rnd(-0.09, 0.09);
+      if (s.stateT > 1.05) { s.state = 'roam'; s.stateT = 0; s.rot = 0; }
+      break;
+    case 'stunned':
+      s.x += s.vx * dt; s.vx *= (1 - dt * 3);
+      s.rot = Math.sin(s.stateT * 20) * 0.06 * (1 - s.stateT);
+      if (s.stateT > 0.8) { s.state = 'roam'; s.stateT = 0; s.rot = 0; }
+      break;
+    case 'prey': {
+      /* being head-chewed: held, shaken, worried */
+      s.x += rnd(-3.4, 3.4); s.y += rnd(-2, 2);
+      s.rot = Math.sin(s.stateT * 40) * 0.13;
+      if (!s.predator || s.predator.dead || s.predator.state !== 'headchew') { s.state = 'roam'; s.stateT = 0; s.rot = 0; }
+      break;
+    }
+    case 'headchew': {
+      var pv = s.prey;
+      if (!pv || pv.dead) { s.state = 'chew'; s.stateT = 0; s.prey = null; break; }
+      /* hold at the victim's head, worrying it */
+      s.x += (pv.x - s.x) * Math.min(1, dt * 7);
+      s.y += (pv.y - 20 * pv.scale - s.y) * Math.min(1, dt * 7);
+      if (s.stateT > 0.72) {
+        killVictim(s, pv);
+        s.prey = null;
+        s.state = 'chew'; s.stateT = 0;
+      }
+      break;
+    }
+    case 'lunge': {
+      var v = s.target;
+      if (!v || v.dead) { s.state = 'roam'; s.stateT = 0; break; }
+      var dx2 = v.x - s.x, dy2 = v.y - s.y, d2 = Math.hypot(dx2, dy2) || 1;
+      var sp2 = 260 * s.scale;
+      s.x += dx2 / d2 * sp2 * dt; s.y += dy2 / d2 * sp2 * dt;
+      s.rot = clamp(dx2 * 0.0012, -0.2, 0.2);
+      if (d2 < (s.scale + v.scale) * 34 || s.stateT > 0.7) {
+        /* THE BITE — a powered bite takes more face */
+        v.eaten += 0.34 * (1 + s.stage * 0.6);
+        var side = dx2 >= 0 ? 1 : -1;
+        v.bites.push({ x: -side * rnd(24, 34), y: rnd(-16, 14), r: rnd(11, 16) * (1 + s.stage * 0.22) });
+        v.state = 'stunned'; v.stateT = 0; v.vx = side * 90;
+        s.state = 'chew'; s.stateT = 0;
+        stats.chomps++;
+        if (s.onBite) { var f = s.onBite; s.onBite = null; f(v); }
+        if (v.eaten >= 0.99 && !v.dead) {
+          if (s.kind === 'normal' && s.stage >= 1 && v.kind === 'normal') {
+            /* THE HEAD CHEW — the headline act: held and worried */
+            v.state = 'prey'; v.stateT = 0; v.predator = s;
+            s.state = 'headchew'; s.stateT = 0; s.prey = v;
+            stats.headChews++;
+          } else {
+            killVictim(s, v);
+          }
+        }
+      }
+      break;
+    }
+    case 'chew':
+      if (s.stateT > 0.62) { s.state = 'roam'; s.stateT = 0; s.jawOpen = 0; if (s.afterChew) { var h = s.afterChew; s.afterChew = null; h(); } }
+      break;
+    case 'sink':
+      s.y += dt * 46; s.fade = clamp(s.fade - dt * 0.7, 0, 1);
+      if (s.y > poolY() + 60 || s.fade <= 0) s.dead = true;
+      break;
+  }
+}
+
+/* the shift gate: roses eaten past a threshold, shift a stage */
+function maybeShift(s) {
+  if (s.kind !== 'normal' || s.stage >= 2) return;
+  if (s.rosesEaten >= STAGE_AT[s.stage]) { s.state = 'shift'; s.stateT = 0; }
+}
+
+/* roam appetites: roses for growing, opposites for the powered */
+function roamDecide(s, dt) {
+  if (drama.mode !== 'roam') return;
+  /* a rose within reach is worth the swim — but buds are left
+     to graduate: skulls hunt blooms, not sprouts, so the crop
+     gets to open before it gets eaten */
+  var bestR = null, bdR = 230;
+  for (var i = 0; i < roses.length; i++) {
+    var r = roses[i];
+    if (r.dead || r.age < 2) continue;
+    var d = Math.hypot(r.x - s.x, r.y - s.y);
+    if (d < bdR) { bdR = d; bestR = r; }
+  }
+  if (bestR && Math.random() < dt * 0.2) { s.state = 'seek'; s.stateT = 0; s.seekTarget = bestR; return; }
+  /* the powered hunt their opposites, on the chomp clock */
+  if (s.stage >= 1 && globalChompCd <= 0) {
+    var bestV = null, bdV = 320;
+    for (var j = 0; j < skulls.length; j++) {
+      var o = skulls[j];
+      if (o === s || o.kind !== 'normal' || o.dead || o.mood === s.mood || o.state === 'rise') continue;
+      var dv = Math.hypot(o.x - s.x, o.y - s.y);
+      if (dv < bdV) { bdV = dv; bestV = o; }
+    }
+    if (bestV && Math.random() < dt * 0.55) { s.state = 'seek'; s.stateT = 0; s.seekTarget = bestV; }
+  }
+}
+
+/* ---------- roam chomps: skulls meet, somebody eats ---------- */
+function roamEncounters(dt) {
+  globalChompCd -= dt;
+  if (globalChompCd > 0 || drama.mode !== 'roam') return;
+  for (var i = 0; i < skulls.length; i++) {
+    var a = skulls[i];
+    if (a.kind !== 'normal' || a.state !== 'roam') continue;
+    for (var j = i + 1; j < skulls.length; j++) {
+      var b = skulls[j];
+      if (b.kind !== 'normal' || b.state !== 'roam') continue;
+      if (Math.abs(a.depth - b.depth) > 1) continue;
+      var d = Math.hypot(a.x - b.x, a.y - b.y);
+      if (d < (a.scale + b.scale) * 40 && Math.random() < 0.5) {
+        var atk = a, vic = b;
+        if (a.mood !== b.mood) { atk = a.mood === 'happy' ? a : b; vic = atk === a ? b : a; if (Math.random() < 0.25) { var t = atk; atk = vic; vic = t; } }
+        else if (Math.random() < 0.5) { atk = b; vic = a; }
+        atk.state = 'lunge'; atk.stateT = 0; atk.target = vic;
+        globalChompCd = 1.4;
+        return;
+      }
+    }
+  }
+}
+
+/* ============================================================
+   THE DRAMA ENGINE — aggregate moods, legible events.
+   ALL SAD  -> the golden CHAMPION rises, chomps the sadness
+               away skull by skull; each eaten sad skull bursts
+               and respawns HAPPY; when none are sad, an equal
+               number of fresh happies spawn; random resumes.
+   TOO HAPPY (>=85%) -> THE DEVIL pops up, takes out half the
+               happies in embers; the mix is restored; random
+               resumes. Powered skulls ride the same loops: a
+               converted skull keeps its stage; the champion's
+               queue and the devil's share take skulls as they
+               find them, grown or not.
+   ============================================================ */
+function moodCounts() {
+  var h = 0, sd = 0;
+  for (var i = 0; i < skulls.length; i++) {
+    var s = skulls[i];
+    if (s.kind !== 'normal' || s.dead || s.state === 'rise') continue;
+    if (s.mood === 'happy') h++; else sd++;
+  }
+  return { happy: h, sad: sd, total: h + sd };
+}
+
+function dramaMonitor(dt) {
+  if (drama.mode !== 'roam') { dramaUpdate(dt); return; }
+  var mc = moodCounts();
+  if (mc.total >= 3 && mc.happy === 0) drama.sadHold += dt; else drama.sadHold = 0;
+  if (mc.total >= 5 && mc.happy / mc.total >= 0.85) drama.happyHold += dt; else drama.happyHold = 0;
+  if (drama.sadHold > 2.4) startChampion();
+  else if (drama.happyHold > 2.4) startDevil();
+}
+
+function startChampion() {
+  drama.mode = 'champion'; drama.phase = 'rise'; drama.phaseT = 0;
+  drama.converted = 0; drama.queue = [];
+  var ch = newSkull({ kind: 'champion', mood: 'happy', pal: GOLD, depth: 2, x: W * 0.5 });
+  skulls.push(ch); drama.actor = ch;
+  stats.championRuns++;
+  setBanner('THE CHAMPION RISES');
+}
+function startDevil() {
+  drama.mode = 'devil'; drama.phase = 'rise'; drama.phaseT = 0;
+  drama.converted = 0; drama.queue = [];
+  var dv = newSkull({ kind: 'devil', mood: 'sad', pal: DEVILPAL, depth: 2, x: rnd(W * 0.3, W * 0.7) });
+  skulls.push(dv); drama.actor = dv;
+  stats.devilRuns++;
+  setBanner('THE DEVIL COLLECTS');
+  burst(dv, 'ember');
+}
+
+function dramaUpdate(dt) {
+  var a = drama.actor;
+  drama.phaseT += dt;
+  if (!a) { drama.mode = 'roam'; return; }
+  if (drama.phase === 'rise') {
+    if (a.state === 'roam' || drama.phaseT > 2.6) {
+      a.state = 'roam';
+      drama.phase = 'hunt'; drama.phaseT = 0;
+      buildHuntQueue();
+    }
+    return;
+  }
+  if (drama.phase === 'hunt') {
+    if (!drama.queue.length) { drama.phase = 'feast'; drama.phaseT = 0; a.state = 'laugh'; a.stateT = 0; return; }
+    if (a.state === 'roam') {
+      var v = drama.queue[0];
+      if (!v || v.dead) { drama.queue.shift(); return; }
+      a.state = 'lunge'; a.stateT = 0; a.target = v;
+      if (drama.mode === 'champion') {
+        a.onDevour = function (victim) {
+          drama.queue.shift(); drama.converted++;
+          /* the sadness is chomped away: he bursts, and a HAPPY
+             skull rises from the pool in his place */
+          var ns = newSkull({ mood: 'happy', depth: victim.depth, x: clamp(victim.x, W * 0.12, W * 0.88) });
+          skulls.push(ns);
+        };
+      } else {
+        a.onDevour = function () {
+          drama.queue.shift(); drama.converted++;
+          spawnTimer = Math.min(spawnTimer, 1.6); /* a random soul returns later */
+        };
+      }
+    }
+    return;
+  }
+  if (drama.phase === 'feast') {
+    if (drama.phaseT > 1.6) {
+      if (drama.mode === 'champion') {
+        /* an equal amount of happies are spawned */
+        var n = Math.min(drama.converted, MAX_POP - skulls.length);
+        for (var i = 0; i < n; i++) skulls.push(newSkull({ mood: 'happy' }));
+      }
+      drama.phase = 'sink'; drama.phaseT = 0;
+      a.state = 'sink'; a.stateT = 0;
+    }
+    return;
+  }
+  if (drama.phase === 'sink') {
+    if (a.dead || drama.phaseT > 3.2) {
+      drama.mode = 'roam'; drama.actor = null; drama.queue = [];
+      drama.sadHold = 0; drama.happyHold = 0;
+      setBanner('');
+    }
+  }
+}
+function buildHuntQueue() {
+  drama.queue = [];
+  var want = drama.mode === 'champion' ? 'sad' : 'happy';
+  var cand = skulls.filter(function (s) { return s.kind === 'normal' && !s.dead && s.mood === want; });
+  if (drama.mode === 'devil') cand = cand.slice(0, Math.ceil(cand.length / 2));
+  drama.queue = cand;
+}
+
+/* ---------- the banner: pre-rendered full-res sprite ---------- */
+var bannerText = '', bannerSprite = null, bannerUntil = 0;
+function setBanner(t) {
+  bannerText = t; bannerSprite = null;
+  bannerUntil = t ? performance.now() + 3400 : 0;
+}
+function drawBanner(now) {
+  if (!bannerText || now > bannerUntil) return;
+  if (!bannerSprite) {
+    bannerSprite = document.createElement('canvas');
+    var bw = Math.min(W * 0.92, 560), bh = 54;
+    bannerSprite.width = bw * DPR; bannerSprite.height = bh * DPR;
+    var b = bannerSprite.getContext('2d');
+    b.scale(DPR, DPR);
+    b.font = '700 ' + Math.round(clamp(W * 0.055, 17, 30)) + 'px Georgia, serif';
+    b.textAlign = 'center'; b.textBaseline = 'middle';
+    b.shadowColor = drama.mode === 'devil' ? '#ef4444' : '#ffd23e';
+    b.shadowBlur = 14;
+    b.fillStyle = drama.mode === 'devil' ? '#fecaca' : '#fff3b0';
+    b.fillText(bannerText, bw / 2, bh / 2);
+    bannerSprite._w = bw; bannerSprite._h = bh;
+  }
+  ctx.drawImage(bannerSprite, (W - bannerSprite._w) / 2, H * 0.055, bannerSprite._w, bannerSprite._h);
+}
+
+/* ============================================================
+   THE JITTER SKELETON — the cast's scary one (owner addition,
+   Dec 8, 2026: "like scary jitter skeleton"). A full skeleton
+   figure whose whole motion is STACCATO: its pose is recomputed
+   in discrete jumps a dozen times a second and never smoothed —
+   shivering, chattering, lurching. Its face is a MOUTHY GAPE:
+   a big jaw hung wide open, chattering with the jitter, upper
+   and lower teeth rows over a dark mouth. It belongs to the
+   tank's economy honestly: it STARTLES skulls — one caught in
+   its lurch radius freaks and is knocked scattering — and it
+   RETREATS, sinking away, when the champion or the devil takes
+   the stage. It eats nothing and cannot be eaten; the drama
+   counts never see it.
+   ============================================================ */
+var jitters = [];
+var jitterTimer = rnd(13, 22);
+
+function newJitter() {
+  var depth = irnd(1, 2);
+  var j = {
+    x: rnd(W * 0.2, W * 0.8), y: 0, depth: depth,
+    scale: [0, 0.85, 1.1][depth] * clamp(Math.min(W, H) / 400, 0.6, 1.5),
+    alpha: [0, 0.9, 1][depth],
+    homeY: rnd(H * 0.3, H * 0.52),
+    wx: 0, wy: 0, /* wander target */
+    tickT: 0, state: 'rise', stateT: 0, fade: 0,
+    life: rnd(13, 19),
+    seed: rnd(0, 100),
+    /* the stepped pose — recomputed whole at every jitter tick */
+    pose: null,
+    dead: false
+  };
+  j.wx = j.x; j.wy = j.homeY;
+  j.y = poolSurf(j.x, performance.now()) + 30;
+  jitterPose(j);
+  stats.jitterVisits++;
+  return j;
+}
+function jitterPose(j) {
+  /* one staccato snapshot: every joint dealt fresh, no easing */
+  j.pose = {
+    bend: rnd(-0.14, 0.14),
+    headTilt: rnd(-0.22, 0.22),
+    headX: rnd(-2.4, 2.4), headY: rnd(-2, 2),
+    gape: rnd(0.55, 1),               /* the mouthy gape, chattering */
+    jawSide: rnd(-2.2, 2.2),
+    aL1: rnd(-0.7, 0.9), aL2: rnd(-1.5, -0.2),
+    aR1: rnd(-0.9, 0.7), aR2: rnd(0.2, 1.5),
+    lL1: rnd(-0.4, 0.45), lL2: rnd(0.05, 0.7),
+    lR1: rnd(-0.45, 0.4), lR2: rnd(0.05, 0.7),
+    hopX: rnd(-3.2, 3.2), hopY: rnd(-2.6, 2.6)
+  };
+}
+function updateJitter(j, dt, now) {
+  j.stateT += dt;
+  /* the jitter clock: pose snaps at ~12 Hz, position hops with it */
+  j.tickT += dt;
+  while (j.tickT > 1 / 12) {
+    j.tickT -= 1 / 12;
+    jitterPose(j);
+    /* lurch: a hop biased toward the wander target */
+    j.x += clamp(j.wx - j.x, -7, 7) * 0.4 + j.pose.hopX;
+    j.y += clamp(j.wy - j.y, -5, 5) * 0.4 + j.pose.hopY;
+    if (Math.hypot(j.wx - j.x, j.wy - j.y) < 26) {
+      j.wx = clamp(j.x + rnd(-130, 130), W * 0.1, W * 0.9);
+      j.wy = clamp(j.homeY + rnd(-50, 50), H * 0.14, H * 0.66);
+    }
+  }
+  if (j.state === 'rise') {
+    j.fade = clamp(j.fade + dt * 0.8, 0, 1);
+    if (j.y <= j.homeY + 6 && j.fade >= 1) { j.state = 'haunt'; j.stateT = 0; }
+  } else if (j.state === 'haunt') {
+    /* the big events clear the stage of it */
+    if (drama.mode !== 'roam' || j.stateT > j.life) { j.state = 'sink'; j.stateT = 0; }
+    /* STARTLE: skulls caught in the lurch scatter */
+    for (var i = 0; i < skulls.length; i++) {
+      var s = skulls[i];
+      if (s.kind !== 'normal' || s.dead || s.state === 'rise' || s.state === 'sink') continue;
+      if (s.startleCd > 0) continue;
+      var d = Math.hypot(s.x - j.x, s.y - (j.y - 40 * j.scale));
+      if (d < 95 * j.scale + s.scale * 30) {
+        s.startleCd = 6;
+        s.petalFlare = 1;
+        s.state = 'stunned'; s.stateT = 0;
+        s.vx = (s.x < j.x ? -1 : 1) * rnd(90, 150);
+        s.x += (s.x < j.x ? -1 : 1) * 7;
+        stats.startles++;
+        if (Math.random() < 0.4) {
+          particles.push({ kind: 'spark', x: s.x, y: s.y - 30 * s.scale, vx: 0, vy: -14, rot: 0, vr: 0,
+            life: 0.45, t: 0, r: 6, col: '#e8e2d0', col2: '#e8e2d0' });
+        }
+      }
+    }
+  } else if (j.state === 'sink') {
+    j.y += dt * 40;
+    j.fade = clamp(j.fade - dt * 0.8, 0, 1);
+    if (j.fade <= 0 || j.y > poolY() + 70) j.dead = true;
+  }
+}
+function drawJitter(c, j, now) {
+  var p = j.pose;
+  if (!p) return;
+  var BONEJ = '#e6dfc9', BONEJ_D = '#a89a76';
+  c.save();
+  c.translate(j.x + p.hopX * 0.4, j.y + p.hopY * 0.4);
+  c.scale(j.scale, j.scale);
+  c.globalAlpha = j.alpha * j.fade;
+  c.lineCap = 'round';
+
+  /* legs — two stepped segments each, from the hips */
+  function limb(x0, y0, a1, l1, a2, l2, wdt) {
+    var x1 = x0 + Math.sin(a1) * l1, y1 = y0 + Math.cos(a1) * l1;
+    var x2 = x1 + Math.sin(a1 + a2) * l2, y2 = y1 + Math.cos(a1 + a2) * l2;
+    c.strokeStyle = BONEJ; c.lineWidth = wdt;
+    c.beginPath(); c.moveTo(x0, y0); c.lineTo(x1, y1); c.lineTo(x2, y2); c.stroke();
+    /* foot: three toe ticks */
+    c.lineWidth = wdt * 0.55;
+    for (var tI = -1; tI <= 1; tI++) {
+      c.beginPath(); c.moveTo(x2, y2); c.lineTo(x2 + 4.5 + tI * 2.4, y2 + 2.4 - Math.abs(tI)); c.stroke();
+    }
+    return { x: x2, y: y2 };
+  }
+  limb(-7, 2, p.lL1, 21, p.lL2, 19, 4.2);
+  limb(7, 2, p.lR1, 21, p.lR2, 19, 4.2);
+  /* pelvis */
+  c.strokeStyle = BONEJ; c.lineWidth = 4.4;
+  c.beginPath(); c.moveTo(-10, 0); c.quadraticCurveTo(0, 6, 10, 0); c.stroke();
+
+  /* the torso leans as one stepped piece */
+  c.save();
+  c.translate(0, 0); c.rotate(p.bend);
+  /* spine */
+  c.strokeStyle = BONEJ; c.lineWidth = 4.6;
+  c.beginPath(); c.moveTo(0, 2); c.lineTo(0, -48); c.stroke();
+  /* ribs: stepped arcs around the spine */
+  c.strokeStyle = BONEJ_D; c.lineWidth = 3;
+  for (var rb = 0; rb < 4; rb++) {
+    var ry = -44 + rb * 10, rw = 15 - rb * 1.6;
+    c.beginPath();
+    c.moveTo(-rw, ry);
+    c.quadraticCurveTo(0, ry + 8.5, rw, ry);
+    c.stroke();
+  }
+  /* arms from the shoulders, all elbows wrong at once */
+  function arm(sgn, a1, a2) {
+    var x0 = sgn * 15, y0 = -45;
+    var x1 = x0 + Math.sin(a1) * 19, y1 = y0 + Math.cos(a1) * 19;
+    var x2 = x1 + Math.sin(a1 + a2) * 17, y2 = y1 + Math.cos(a1 + a2) * 17;
+    c.strokeStyle = BONEJ; c.lineWidth = 4;
+    c.beginPath(); c.moveTo(x0, y0); c.lineTo(x1, y1); c.lineTo(x2, y2); c.stroke();
+    /* fingers: three jitter ticks */
+    c.lineWidth = 1.8;
+    for (var fI = -1; fI <= 1; fI++) {
+      c.beginPath(); c.moveTo(x2, y2);
+      c.lineTo(x2 + Math.sin(a1 + a2) * 6 + fI * 3, y2 + Math.cos(a1 + a2) * 6 + Math.abs(fI) * 1.4);
+      c.stroke();
+    }
+  }
+  arm(-1, p.aL1, p.aL2);
+  arm(1, p.aR1, p.aR2);
+
+  /* --- THE HEAD — and its face is the GAPE --- */
+  c.save();
+  c.translate(p.headX, -52 + p.headY);
+  c.rotate(p.headTilt);
+  /* cranium: taller and narrower than the calaveras, plain bone */
+  var head = new Path2D();
+  head.moveTo(-20, -6);
+  head.bezierCurveTo(-24, -26, -15, -42, 0, -42);
+  head.bezierCurveTo(15, -42, 24, -26, 20, -6);
+  head.bezierCurveTo(17, 2, 12, 4, 8, 4);
+  head.lineTo(-8, 4);
+  head.bezierCurveTo(-12, 4, -17, 2, -20, -6);
+  head.closePath();
+  var hg = c.createRadialGradient(-6, -26, 6, 0, -14, 46);
+  hg.addColorStop(0, '#f2ecd9'); hg.addColorStop(0.75, BONEJ); hg.addColorStop(1, '#c9bb95');
+  c.fillStyle = hg; c.fill(head);
+  c.strokeStyle = BONEJ_D; c.lineWidth = 2; c.stroke(head);
+  /* hollow sockets — empty black, no light in them */
+  c.fillStyle = '#0a0705';
+  for (var e2 = -1; e2 <= 1; e2 += 2) {
+    c.beginPath(); c.ellipse(e2 * 10.5, -18, 6.8, 8.6, 0, 0, Math.PI * 2); c.fill();
+  }
+  /* nose hole */
+  c.beginPath();
+  c.moveTo(0, -8); c.lineTo(3.6, 0); c.lineTo(-3.6, 0); c.closePath(); c.fill();
+  /* upper teeth, hanging over the gape */
+  c.fillStyle = '#fbf5e6';
+  for (var ut = -3; ut <= 3; ut++) {
+    if (ut === 0) continue;
+    c.fillRect(ut * 4.6 - 1.7, 3, 3.4, ut % 2 === 0 ? 5 : 3.8);
+  }
+  /* THE MOUTHY GAPE: a dark mouth hung wide, and the jaw
+     dropped far below it, chattering sideways with the jitter */
+  var gapeDrop = 13 + p.gape * 15;
+  c.fillStyle = '#12060a';
+  c.beginPath();
+  c.moveTo(-13, 4);
+  c.lineTo(13, 4);
+  c.lineTo(10 + p.jawSide, 4 + gapeDrop);
+  c.lineTo(-10 + p.jawSide, 4 + gapeDrop);
+  c.closePath(); c.fill();
+  c.save();
+  c.translate(p.jawSide, gapeDrop);
+  var jw = new Path2D();
+  jw.moveTo(-14, 2);
+  jw.lineTo(14, 2);
+  jw.bezierCurveTo(15, 10, 10, 15, 4, 16);
+  jw.lineTo(-4, 16);
+  jw.bezierCurveTo(-10, 15, -15, 10, -14, 2);
+  jw.closePath();
+  var jg2 = c.createLinearGradient(0, 2, 0, 16);
+  jg2.addColorStop(0, BONEJ); jg2.addColorStop(1, '#c9bb95');
+  c.fillStyle = jg2; c.fill(jw);
+  c.strokeStyle = BONEJ_D; c.lineWidth = 1.8; c.stroke(jw);
+  /* lower teeth, riding the jaw up into the gape */
+  c.fillStyle = '#fbf5e6';
+  for (var lt = -3; lt <= 3; lt++) {
+    if (lt === 0) continue;
+    c.fillRect(lt * 4.6 - 1.7, 2 - (lt % 2 === 0 ? 4.4 : 3.2), 3.4, lt % 2 === 0 ? 4.4 : 3.2);
+  }
+  c.restore(); /* jaw */
+  c.restore(); /* head */
+  c.restore(); /* torso */
+  c.restore(); /* figure */
+}
+
+/* ============================================================
+   THE OIL POOL — black, bubbling, swirling. Skulls rise from
+   it; the devil and the champion sink back into it.
+   ============================================================ */
+function drawPool(now) {
+  var py = poolY();
+  /* the deep mass */
+  var g = ctx.createLinearGradient(0, py - 6, 0, H);
+  g.addColorStop(0, '#131020');
+  g.addColorStop(0.25, '#07060d');
+  g.addColorStop(1, '#000000');
+  ctx.fillStyle = g;
+  ctx.beginPath();
+  ctx.moveTo(0, H);
+  ctx.lineTo(0, poolSurf(0, now));
+  for (var x = 0; x <= W; x += 14) ctx.lineTo(x, poolSurf(x, now));
+  ctx.lineTo(W, H);
+  ctx.closePath(); ctx.fill();
+  /* oil-slick swirls — iridescent arcs turning in the black */
+  ctx.save();
+  ctx.beginPath(); ctx.rect(0, py - 4, W, H - py + 4); ctx.clip();
+  var cols = ['rgba(167,139,250,0.16)', 'rgba(255,93,162,0.13)', 'rgba(34,211,238,0.13)', 'rgba(255,210,62,0.10)'];
+  for (var i = 0; i < 4; i++) {
+    var cx = W * (0.18 + 0.22 * i) + Math.sin(now / 3400 + i * 1.7) * 12;
+    var cy = py + (H - py) * (0.3 + 0.16 * i);
+    var rr = (H - py) * (0.55 + 0.1 * Math.sin(now / 2100 + i));
+    ctx.strokeStyle = cols[i]; ctx.lineWidth = 5 + i * 2;
+    ctx.beginPath();
+    ctx.ellipse(cx, cy, rr, rr * 0.30, 0, now / 2600 + i * 1.9, now / 2600 + i * 1.9 + 4.1);
+    ctx.stroke();
+  }
+  ctx.restore();
+  /* bubbles: born in the depths, wobble up, pop at the surface */
+  for (var bi = bubbles.length - 1; bi >= 0; bi--) {
+    var bb = bubbles[bi];
+    ctx.strokeStyle = 'rgba(216,200,255,0.5)';
+    ctx.fillStyle = 'rgba(120,100,180,0.13)';
+    ctx.lineWidth = 1.2;
+    ctx.beginPath(); ctx.arc(bb.x, bb.y, bb.r, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = 'rgba(255,255,255,0.35)';
+    ctx.beginPath(); ctx.arc(bb.x - bb.r * 0.35, bb.y - bb.r * 0.35, bb.r * 0.22, 0, Math.PI * 2); ctx.fill();
+  }
+  /* the lit surface line */
+  ctx.strokeStyle = 'rgba(196,181,253,0.5)'; ctx.lineWidth = 1.6;
+  ctx.beginPath();
+  for (var sx = 0; sx <= W; sx += 10) {
+    var sy = poolSurf(sx, now);
+    if (sx === 0) ctx.moveTo(sx, sy); else ctx.lineTo(sx, sy);
+  }
+  ctx.stroke();
+}
+function updatePool(dt, now) {
+  if (Math.random() < dt * 5 && bubbles.length < 46) {
+    bubbles.push({ x: rnd(8, W - 8), y: rnd(poolY() + (H - poolY()) * 0.5, H - 6), r: rnd(1.6, 5.2), sp: rnd(9, 26), ph: rnd(0, 6.28) });
+  }
+  for (var i = bubbles.length - 1; i >= 0; i--) {
+    var b = bubbles[i];
+    b.y -= b.sp * dt;
+    b.x += Math.sin(now / 300 + b.ph) * 8 * dt;
+    if (b.y <= poolSurf(b.x, now) + b.r * 0.4) {
+      /* pop: a tiny ring, then gone */
+      particles.push({ kind: 'ring', x: b.x, y: poolSurf(b.x, now), vx: 0, vy: 0, rot: 0, vr: 0, life: 0.4, t: 0, r: b.r, col: '#c4b5fd', col2: '#c4b5fd' });
+      bubbles.splice(i, 1);
+    }
+  }
+}
+
+/* ============================================================
+   THE CLOCK — rose-wreath analog dial + bone-neon digital.
+   vc1's layout stands: digital UNDER the analog. The BIG
+   DIAL button blows the analog up big with the dial's dark
+   scrim cut to nearly nothing — pure scene and a big dial.
+   ============================================================ */
+var clockOn = true, formAnalog = true, formDigital = true, bigAnalog = false;
+var digiSprite = null, digiKey = '';
+function clockCenter() {
+  if (bigAnalog) return { x: W / 2, y: H * 0.44, r: clamp(Math.min(W, H) * 0.335, 84, 340) };
+  return { x: W / 2, y: H * 0.315, r: clamp(Math.min(W, H) * 0.205, 52, 190) };
+}
+
+function drawAnalog(now, d) {
+  var cc = clockCenter();
+  ctx.save();
+  ctx.translate(cc.x, cc.y);
+  /* the wreath: roses and leaves around a bone ring */
+  var R = cc.r;
+  for (var i = 0; i < 12; i++) {
+    var a = (i / 12) * Math.PI * 2;
+    var wx = Math.cos(a) * (R + 13), wy = Math.sin(a) * (R + 13);
+    if (i % 2 === 0) drawRose(ctx, wx, wy, R * 0.105, i % 4 === 0 ? '#ff5da2' : '#e11d63', '#7f1d3a', a, 1, bigAnalog ? 2 : 1);
+    else drawLeaf(ctx, wx, wy, R * 0.10, a + Math.PI / 2, '#14532d');
+  }
+  /* bone ring + ticks — the dial's dark backing is the scrim:
+     full in the standard layout, GONE in BIG DIAL */
+  ctx.beginPath(); ctx.arc(0, 0, R, 0, Math.PI * 2);
+  ctx.fillStyle = bigAnalog ? 'rgba(16,12,20,0.10)' : 'rgba(16,12,20,0.66)'; ctx.fill();
+  ctx.strokeStyle = BONE; ctx.lineWidth = 3; ctx.stroke();
+  ctx.strokeStyle = 'rgba(243,234,216,0.35)'; ctx.lineWidth = 1;
+  ctx.beginPath(); ctx.arc(0, 0, R - 6, 0, Math.PI * 2); ctx.stroke();
+  for (var t = 0; t < 60; t++) {
+    var ta = t / 60 * Math.PI * 2, big = t % 5 === 0;
+    ctx.strokeStyle = big ? '#ffd23e' : 'rgba(243,234,216,0.55)';
+    ctx.lineWidth = big ? 3 : 1.4;
+    ctx.beginPath();
+    ctx.moveTo(Math.cos(ta) * (R - (big ? 13 : 9)), Math.sin(ta) * (R - (big ? 13 : 9)));
+    ctx.lineTo(Math.cos(ta) * (R - 3), Math.sin(ta) * (R - 3));
+    ctx.stroke();
+  }
+  /* numerals 12 / 3 / 6 / 9 in bone */
+  ctx.fillStyle = BONE;
+  ctx.font = '700 ' + Math.round(R * 0.21) + 'px Georgia, serif';
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.fillText('12', 0, -R * 0.68); ctx.fillText('6', 0, R * 0.68);
+  ctx.fillText('3', R * 0.68, 0); ctx.fillText('9', -R * 0.68, 0);
+  /* hands — bone hour/minute, gold second */
+  var s = d.getSeconds() + d.getMilliseconds() / 1000;
+  var m = d.getMinutes() + s / 60;
+  var h = (d.getHours() % 12) + m / 60;
+  function hand(ang, len, wid, col) {
+    ctx.save(); ctx.rotate(ang);
+    ctx.fillStyle = col;
+    ctx.beginPath();
+    ctx.moveTo(-wid, len * 0.18); ctx.lineTo(0, -len); ctx.lineTo(wid, len * 0.18);
+    ctx.closePath(); ctx.fill();
+    ctx.restore();
+  }
+  hand(h / 12 * Math.PI * 2, R * 0.52, R * 0.045, BONE);
+  hand(m / 60 * Math.PI * 2, R * 0.78, R * 0.032, BONE);
+  hand(s / 60 * Math.PI * 2, R * 0.86, R * 0.012, '#ffd23e');
+  drawRose(ctx, 0, 0, R * 0.13, '#ff5da2', '#7f1d3a', s * 0.05, 1, 2);
+  ctx.restore();
+}
+function drawDigital(d) {
+  if (bigAnalog) return; /* BIG DIAL is pure scene + the big dial */
+  var key = d.getHours() + ':' + d.getMinutes() + ':' + d.getSeconds();
+  if (key !== digiKey || !digiSprite) {
+    digiKey = key;
+    var fs = Math.round(clamp(W * 0.085, 24, 54));
+    var bw = Math.ceil(fs * 6.6), bh = Math.ceil(fs * 1.9);
+    digiSprite = document.createElement('canvas');
+    digiSprite.width = bw * DPR; digiSprite.height = bh * DPR;
+    var b = digiSprite.getContext('2d');
+    b.scale(DPR, DPR);
+    b.textAlign = 'center';
+    var hh = d.getHours(), ap = hh >= 12 ? 'PM' : 'AM'; hh = hh % 12; if (hh === 0) hh = 12;
+    var txt = hh + ':' + ('0' + d.getMinutes()).slice(-2) + ':' + ('0' + d.getSeconds()).slice(-2) + ' ' + ap;
+    b.font = '700 ' + fs + 'px Georgia, serif';
+    /* a dark keyline under the neon so the readout stays legible
+       where a bone skull drifts behind it — bone on bone would
+       vanish; the neon still draws on the open scene */
+    b.lineWidth = Math.max(3, fs * 0.14); b.strokeStyle = 'rgba(5,2,10,0.88)';
+    b.strokeText(txt, bw / 2, fs * 1.05);
+    b.shadowColor = '#ff5da2'; b.shadowBlur = 13;
+    b.fillStyle = '#fdf6e3';
+    b.fillText(txt, bw / 2, fs * 1.05);
+    b.shadowBlur = 0;
+    b.font = '600 ' + Math.round(fs * 0.34) + 'px Georgia, serif';
+    var days = ['SUNDAY', 'MONDAY', 'TUESDAY', 'WEDNESDAY', 'THURSDAY', 'FRIDAY', 'SATURDAY'];
+    var mons = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'];
+    var dline = days[d.getDay()] + ' · ' + mons[d.getMonth()] + ' ' + d.getDate();
+    b.lineWidth = 3; b.strokeText(dline, bw / 2, fs * 1.62);
+    b.fillStyle = 'rgba(232,220,194,0.92)';
+    b.fillText(dline, bw / 2, fs * 1.62);
+    digiSprite._w = bw; digiSprite._h = bh; digiSprite._fs = fs;
+  }
+  var cc = clockCenter();
+  var y = formAnalog ? cc.y + cc.r + clamp(W * 0.085, 24, 54) * 1.35 : H * 0.40;
+  ctx.drawImage(digiSprite, (W - digiSprite._w) / 2, y, digiSprite._w, digiSprite._h);
+}
+
+/* ============================================================
+   THE FRAME
+   ============================================================ */
+var frames = 0, lastT = 0, running = false, lastFrameAt = 0;
+
+function draw(now) {
+  /* the void — murky black-blue, the skulls phase out of it */
+  var g = ctx.createRadialGradient(W / 2, H * 0.36, 40, W / 2, H * 0.5, Math.max(W, H) * 0.85);
+  g.addColorStop(0, '#141126');
+  g.addColorStop(0.55, '#0a0718');
+  g.addColorStop(1, '#000000');
+  ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+  /* drifting motes */
+  ctx.fillStyle = 'rgba(216,200,255,0.30)';
+  for (var i = 0; i < motes.length; i++) {
+    var mo = motes[i];
+    ctx.beginPath(); ctx.arc(mo.x, mo.y, mo.r, 0, Math.PI * 2); ctx.fill();
+  }
+
+  var d = new Date();
+  /* depth plates: far plate, the clock plate, mid plate, the
+     pool's face, then the near plate over everything. Roses
+     and the jitter skeleton ride their own plates. */
+  drawPoolBack(now);
+  var sorted = skulls.slice().sort(function (a, b) { return a.depth - b.depth; });
+  var ri, ji;
+  for (ri = 0; ri < roses.length; ri++) if (roses[ri].depth === 0) drawRoseBush(ctx, roses[ri], now);
+  for (var f = 0; f < sorted.length; f++) if (sorted[f].depth === 0) drawSkull(ctx, sorted[f], now);
+  if (clockOn && formAnalog) drawAnalog(now, d);
+  for (ri = 0; ri < roses.length; ri++) if (roses[ri].depth === 1) drawRoseBush(ctx, roses[ri], now);
+  for (var m = 0; m < sorted.length; m++) if (sorted[m].depth === 1) drawSkull(ctx, sorted[m], now);
+  for (ji = 0; ji < jitters.length; ji++) if (jitters[ji].depth === 1) drawJitter(ctx, jitters[ji], now);
+  drawPool(now);
+  for (ri = 0; ri < roses.length; ri++) if (roses[ri].depth === 2) drawRoseBush(ctx, roses[ri], now);
+  for (var n = 0; n < sorted.length; n++) if (sorted[n].depth === 2) drawSkull(ctx, sorted[n], now);
+  for (ji = 0; ji < jitters.length; ji++) if (jitters[ji].depth === 2) drawJitter(ctx, jitters[ji], now);
+  /* particles over all */
+  drawParticles(now);
+  if (clockOn && formDigital) drawDigital(d);
+  drawBanner(now);
+}
+function drawPoolBack(now) {
+  /* the pool's back rim behind the far plate */
+  ctx.fillStyle = '#0b0817';
+  ctx.beginPath();
+  ctx.moveTo(0, poolSurf(0, now) + 2);
+  for (var x = 0; x <= W; x += 14) ctx.lineTo(x, poolSurf(x, now) + 2);
+  ctx.lineTo(W, poolSurf(W, now) + 2);
+  ctx.closePath(); ctx.fill();
+}
+function drawParticles(now) {
+  for (var i = particles.length - 1; i >= 0; i--) {
+    var p = particles[i];
+    var a = clamp(1 - p.t / p.life, 0, 1);
+    if (p.kind === 'petal') {
+      ctx.save(); ctx.translate(p.x, p.y); ctx.rotate(p.rot); ctx.globalAlpha = a;
+      ctx.fillStyle = p.col;
+      ctx.beginPath(); ctx.ellipse(0, 0, p.r, p.r * 0.55, 0, 0, Math.PI * 2); ctx.fill();
+      ctx.restore();
+    } else if (p.kind === 'spark') {
+      ctx.save(); ctx.translate(p.x, p.y); ctx.globalAlpha = a;
+      ctx.strokeStyle = p.col; ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.moveTo(-p.r, 0); ctx.lineTo(p.r, 0); ctx.moveTo(0, -p.r); ctx.lineTo(0, p.r);
+      ctx.stroke(); ctx.restore();
+    } else if (p.kind === 'ember') {
+      ctx.save(); ctx.globalAlpha = a;
+      ctx.shadowColor = '#f97316'; ctx.shadowBlur = 7;
+      ctx.fillStyle = p.col;
+      ctx.beginPath(); ctx.arc(p.x, p.y, p.r * 0.55, 0, Math.PI * 2); ctx.fill();
+      ctx.restore();
+    } else if (p.kind === 'drip') {
+      ctx.save(); ctx.globalAlpha = a * 0.9;
+      ctx.fillStyle = p.col;
+      ctx.beginPath(); ctx.ellipse(p.x, p.y, p.r * 0.7, p.r * 1.25, 0, 0, Math.PI * 2); ctx.fill();
+      ctx.restore();
+    } else if (p.kind === 'ring') {
+      ctx.save(); ctx.globalAlpha = a * 0.7;
+      ctx.strokeStyle = p.col; ctx.lineWidth = 1.3;
+      ctx.beginPath(); ctx.ellipse(p.x, p.y, p.r + p.t * 22, (p.r + p.t * 22) * 0.36, 0, 0, Math.PI * 2); ctx.stroke();
+      ctx.restore();
+    }
+  }
+}
+
+function step(now) {
+  if (!running) return;
+  requestAnimationFrame(step);
+  var dt = Math.min(0.05, (now - lastT) / 1000 || 0.016);
+  lastT = now; lastFrameAt = now; frames++;
+
+  /* population keeping */
+  var aliveCount = skulls.filter(function (s) { return !s.dead; }).length;
+  spawnTimer -= dt;
+  if (aliveCount < TARGET_POP && spawnTimer <= 0) {
+    skulls.push(newSkull({}));
+    spawnTimer = rnd(0.7, 1.6);
+  }
+  /* the rose crop keeping */
+  roseTimer -= dt;
+  var roseAlive = roses.filter(function (r) { return !r.dead; }).length;
+  if (roseAlive < 7 && roseTimer <= 0) {
+    roses.push(newRose({}));
+    roseTimer = rnd(1.3, 2.8);
+  }
+  /* the jitter skeleton's visits */
+  jitterTimer -= dt;
+  if (jitterTimer <= 0) {
+    if (!jitters.length) jitters.push(newJitter());
+    jitterTimer = rnd(35, 70);
+  }
+  /* motes */
+  if (motes.length < 26 && Math.random() < dt * 3) {
+    motes.push({ x: rnd(0, W), y: rnd(0, poolY()), r: rnd(0.7, 1.9), sp: rnd(2, 7) });
+  }
+  for (var mi = motes.length - 1; mi >= 0; mi--) {
+    motes[mi].y -= motes[mi].sp * dt;
+    if (motes[mi].y < -4) motes.splice(mi, 1);
+  }
+  /* skulls */
+  for (var i = skulls.length - 1; i >= 0; i--) {
+    if (skulls[i].startleCd > 0) skulls[i].startleCd -= dt;
+    updateSkull(skulls[i], dt, now);
+    if (skulls[i].dead) skulls.splice(i, 1);
+  }
+  /* roses */
+  for (var rj = roses.length - 1; rj >= 0; rj--) {
+    updateRose(roses[rj], dt, now);
+    if (roses[rj].dead) roses.splice(rj, 1);
+  }
+  /* jitters */
+  for (var jj = jitters.length - 1; jj >= 0; jj--) {
+    updateJitter(jitters[jj], dt, now);
+    if (jitters[jj].dead) jitters.splice(jj, 1);
+  }
+  roamEncounters(dt);
+  dramaMonitor(dt);
+  if (stirWave > 0) {
+    stirWave -= dt;
+    if (Math.random() < dt * 9) {
+      var cand = skulls.filter(function (s) { return s.kind === 'normal' && s.state === 'roam'; });
+      if (cand.length) { var c0 = pick(cand); c0.state = Math.random() < 0.5 ? 'freak' : 'laugh'; c0.stateT = 0; }
+    }
+  }
+  updatePool(dt, now);
+  /* particles */
+  for (var pi = particles.length - 1; pi >= 0; pi--) {
+    var p = particles[pi];
+    p.t += dt;
+    p.x += p.vx * dt; p.y += p.vy * dt; p.rot += p.vr * dt;
+    if (p.kind === 'petal') p.vy += 26 * dt;
+    if (p.kind === 'ember') p.vy -= 18 * dt;
+    if (p.t >= p.life) particles.splice(pi, 1);
+  }
+  if (particles.length > 260) particles.splice(0, particles.length - 260);
+
+  ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  draw(now);
+}
+
+function startLoop() {
+  if (running) return;
+  running = true; lastT = performance.now();
+  requestAnimationFrame(step);
+}
+function stopLoop() { running = false; }
+document.addEventListener('visibilitychange', function () {
+  if (document.hidden) stopLoop(); else startLoop();
+});
+
+/* ---------- the furniture (betta grammar) ---------- */
+var ctl = document.getElementById('ctl');
+var ctlTimer = null;
+function showCtl() {
+  ctl.hidden = false;
+  if (ctlTimer) clearTimeout(ctlTimer);
+  ctlTimer = setTimeout(function () { ctl.hidden = true; }, 6000);
+}
+function hideCtl() { ctl.hidden = true; if (ctlTimer) clearTimeout(ctlTimer); }
+cv.addEventListener('click', function () { if (ctl.hidden) showCtl(); });
+function wireBtn(id, fn) {
+  var el = document.getElementById(id);
+  el.addEventListener('click', function (ev) { ev.stopPropagation(); fn(el); showCtl(); });
+}
+wireBtn('bClock', function (el) { clockOn = !clockOn; el.className = clockOn ? 'on' : ''; });
+wireBtn('bAnalog', function (el) { formAnalog = !formAnalog; el.className = formAnalog ? 'on' : ''; });
+wireBtn('bDigital', function (el) { formDigital = !formDigital; el.className = formDigital ? 'on' : ''; });
+wireBtn('bBig', function (el) { bigAnalog = !bigAnalog; el.className = bigAnalog ? 'on' : ''; digiSprite = null; });
+wireBtn('bStir', function () { stirWave = 2.6; });
+wireBtn('bX', function () { hideCtl(); });
+
+/* ---------- the failure bell (no silent hangs) ---------- */
+var bell = document.getElementById('bell');
+function ringBell(msg) {
+  bell.textContent = msg;
+  bell.style.display = 'block';
+}
+window.addEventListener('error', function () {
+  ringBell('THE SKULLS HAVE GONE QUIET — TAP TO WAKE THEM');
+});
+bell.addEventListener('click', function () {
+  bell.style.display = 'none';
+  stopLoop(); startLoop();
+});
+setInterval(function () {
+  if (document.hidden) return;
+  if (running && performance.now() - lastFrameAt > 2600) {
+    ringBell('THE SKULLS HAVE GONE QUIET — TAP TO WAKE THEM');
+  }
+}, 1500);
+
+/* ---------- the bench seam ---------- */
+function variantSig(s) {
+  return [s.eyeShape, s.symbol || 'none', s.scroll ? 1 : 0, s.pins ? 1 : 0,
+          s.templeRose ? 1 : 0, Math.round(s.baseScale * 4), s.pal.petal].join('|');
+}
+window.__ssGet = function () {
+  var mc = moodCounts();
+  var maxStage = 0;
+  var variants = [];
+  for (var i = 0; i < skulls.length; i++) {
+    if (skulls[i].kind === 'normal') {
+      if (skulls[i].stage > maxStage) maxStage = skulls[i].stage;
+      variants.push(variantSig(skulls[i]));
+    }
+  }
+  var roseOpen = 0;
+  for (var j = 0; j < roses.length; j++) if (roseStage(roses[j]) === 'open') roseOpen++;
+  return {
+    frames: frames, alive: skulls.length,
+    happy: mc.happy, sad: mc.sad,
+    drama: drama.mode, dramaPhase: drama.phase,
+    clockOn: clockOn, analog: formAnalog, digital: formDigital, bigAnalog: bigAnalog,
+    ctlHidden: ctl.hidden,
+    chomps: stats.chomps, bursts: stats.bursts,
+    championRuns: stats.championRuns, devilRuns: stats.devilRuns,
+    rosesAlive: roses.length, roseOpen: roseOpen,
+    rosesEaten: stats.rosesEaten, powerups: stats.powerups,
+    headChews: stats.headChews, maxStage: maxStage,
+    jitter: jitters.length, jitterVisits: stats.jitterVisits, startles: stats.startles,
+    variants: variants,
+    particles: particles.length,
+    cw: cv.width, ch: cv.height
+  };
+};
+window.__ssForce = function (what) {
+  if (what === 'allsad' || what === 'allhappy') {
+    var want = what === 'allsad' ? 'sad' : 'happy';
+    for (var i = 0; i < skulls.length; i++) {
+      if (skulls[i].kind === 'normal') { skulls[i].mood = want; skulls[i].state = 'roam'; skulls[i].riseT = 1; }
+    }
+    drama.sadHold = 0; drama.happyHold = 0;
+  } else if (what === 'champion') startChampion();
+  else if (what === 'devil') startDevil();
+  else if (what === 'feed') {
+    /* stage the growth chain: a hungry skull one rose short of
+       its next stage, an open rose at its elbow, and the seek */
+    var s = null;
+    for (var k = 0; k < skulls.length; k++) {
+      if (skulls[k].kind === 'normal' && skulls[k].stage < 2 && !skulls[k].dead) { s = skulls[k]; break; }
+    }
+    if (s) {
+      s.rosesEaten = Math.max(s.rosesEaten, STAGE_AT[s.stage] - 1);
+      var fr = newRose({ x: clamp(s.x + 36, 20, W - 20), y: s.y, age: 8, depth: s.depth });
+      roses.push(fr);
+      s.state = 'seek'; s.stateT = 0; s.seekTarget = fr;
+    }
+  }
+  else if (what === 'headchew') {
+    /* stage the headline act: a powered skull, a victim at its
+       elbow one bite from gone */
+    var atk = null, vic = null;
+    for (var a2 = 0; a2 < skulls.length; a2++) {
+      if (skulls[a2].kind !== 'normal' || skulls[a2].dead) continue;
+      if (!atk) atk = skulls[a2];
+      else if (skulls[a2] !== atk) { vic = skulls[a2]; break; }
+    }
+    if (atk && vic) {
+      if (atk.stage < 1) {
+        atk.stage = 2; atk.decor = 3;
+        atk.scale = atk.baseScale * Math.pow(1.22, atk.stage);
+        stats.powerups++;
+      }
+      atk.state = 'roam'; atk.riseT = 1;
+      vic.x = clamp(atk.x + 74, 30, W - 30); vic.y = atk.y;
+      vic.homeY = atk.homeY; vic.eaten = 0.8; vic.bites = [];
+      vic.state = 'roam'; vic.stateT = 0; vic.riseT = 1;
+      atk.state = 'lunge'; atk.stateT = 0; atk.target = vic;
+    }
+  }
+  else if (what === 'jitter') {
+    if (!jitters.length) {
+      var nj = newJitter();
+      /* arrive at somebody's elbow, so the startle lands */
+      if (skulls.length) {
+        nj.x = clamp(skulls[0].x + 44, 30, W - 30);
+        nj.wx = nj.x; nj.y = skulls[0].homeY + 40; nj.wy = nj.y;
+        nj.homeY = clamp(skulls[0].homeY, H * 0.16, H * 0.6);
+      }
+      nj.state = 'haunt'; nj.stateT = 0; nj.fade = 1;
+      jitters.push(nj);
+    }
+  }
+  else if (what === 'bigdial') {
+    bigAnalog = !bigAnalog;
+    document.getElementById('bBig').className = bigAnalog ? 'on' : '';
+    digiSprite = null;
+  }
+  return window.__ssGet();
+};
+
+/* ---------- boot: the scene opens already running ---------- */
+fit();
+for (var bi2 = 0; bi2 < 6; bi2++) {
+  var pre = newSkull({});
+  pre.y = pre.homeY; pre.riseT = 1; pre.state = 'roam';
+  skulls.push(pre);
+}
+/* the crop opens with its seasons already turning */
+var seedAges = [8, 4, 0.5];
+for (var rj2 = 0; rj2 < 3; rj2++) {
+  var sr0 = newRose({ age: seedAges[rj2] });
+  sr0.y = sr0.homeY;
+  roses.push(sr0);
+}
+startLoop();
+</script>
+</body>
+</html>
