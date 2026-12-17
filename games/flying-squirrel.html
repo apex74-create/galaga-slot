@@ -1,0 +1,901 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>Apex Flying Squirrel</title>
+<style>
+  * { margin:0; padding:0; box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+  html,body { width:100%; height:100%; background:#08170e; overflow:hidden;
+    font-family:"Trebuchet MS","Segoe UI",Verdana,sans-serif; color:#fff7e0;
+    touch-action:none; user-select:none; -webkit-user-select:none; }
+  /* Stage sizing is spelled out in vw/vh with max caps — the
+     pre-2021 technique — because watch-class WebViews drop the
+     newer size-ratio property (and min()) as unknown, and with no
+     other height source the stage collapses to height 0 and
+     overflow:hidden clips the whole game away: white flash, then
+     black. Field defect on the LOKMAT, Nov 22, 2026 — the fishing
+     faces survive on the same watch because they state an explicit
+     width AND height. Do the same here. */
+  #stage { position:absolute; left:50%; top:50%; transform:translate(-50%,-50%);
+    width:100vw; height:56.25vw; max-width:177.78vh; max-height:100vh; overflow:hidden;
+    border-radius:6px; box-shadow:0 0 44px rgba(0,0,0,.65); background:#0d2417; }
+  .plate { position:absolute; top:0; right:0; bottom:0; left:0; width:100%; height:100%; pointer-events:none; }
+  #p07,#p08,#p09,#p10 { transition:opacity 1.1s linear; }
+  #cv { position:absolute; top:0; right:0; bottom:0; left:0; width:100%; height:100%; }
+  /* function plates (DOM furniture, lands after all art) */
+  .fn { position:absolute; z-index:30; }
+  #hud { top:0; left:0; right:0; display:flex; justify-content:space-between;
+    align-items:flex-start; padding:7px 10px; pointer-events:none;
+    font-weight:bold; text-shadow:0 2px 3px rgba(0,0,0,.55); font-size:15px; }
+  #hud .box { background:rgba(20,40,22,.55); border:1px solid rgba(255,240,190,.35);
+    border-radius:9px; padding:3px 10px; }
+  #tails span { color:#ffb347; font-size:16px; letter-spacing:2px; }
+  #tails span.lost { color:rgba(255,255,255,.25); }
+  #banner { top:16%; left:0; right:0; text-align:center; font-size:26px; font-weight:900;
+    letter-spacing:1px; color:#ffe9a8; text-shadow:0 3px 0 #7a4a12, 0 5px 10px rgba(0,0,0,.6);
+    opacity:0; transition:opacity .18s; pointer-events:none; }
+  #banner.warn { color:#ff9d5c; }
+  /* THE CARDS ARE BOUNDED PANELS — re-seated Nov 22, 2026 on the
+     owner's field diagnosis. As first built, .card covered 100% of
+     the stage at 88–96% opacity, painted after the canvas and all
+     eleven plates: a full-page scrim at the END of the stack, the
+     exact fault of the stacked-plate doctrine, and on the LOKMAT it
+     presented as an opaque black page (its edge colour is
+     rgba(6,20,10)). The panel now sits bounded in the middle with
+     the scene alive around it and a faded halo for its edge. */
+  .card { position:absolute; left:50%; top:50%; transform:translate(-50%,-50%);
+    width:92%; max-height:93%; overflow:auto; z-index:40; display:flex; flex-direction:column;
+    align-items:center; justify-content:center; text-align:center; padding:14px;
+    border:1px solid rgba(255,240,190,.4); border-radius:16px;
+    box-shadow:0 0 0 7px rgba(6,20,10,.28), 0 12px 34px rgba(0,0,0,.55);
+    background:radial-gradient(ellipse at 50% 38%, rgba(24,54,30,.93), rgba(6,20,10,.97)); }
+  .card h1 { font-size:34px; letter-spacing:1px; color:#ffd968;
+    text-shadow:0 3px 0 #7a4a12, 0 6px 14px rgba(0,0,0,.7); }
+  .card h2 { font-size:21px; color:#ffe9a8; margin-top:2px; }
+  .card p { font-size:14.5px; line-height:1.45; max-width:520px; margin-top:8px; color:#f3e9c8; }
+  .card .small { font-size:12.5px; color:#cfe0bd; }
+  .lvrow { display:flex; gap:8px; flex-wrap:wrap; justify-content:center; margin-top:12px; }
+  button { font-family:inherit; font-weight:900; letter-spacing:.5px; cursor:pointer;
+    color:#3a2405; background:linear-gradient(#ffd968,#f2a93b); border:2px solid #7a4a12;
+    border-radius:12px; padding:9px 14px; font-size:15px; box-shadow:0 3px 0 #7a4a12; }
+  button:active { transform:translateY(2px); box-shadow:0 1px 0 #7a4a12; }
+  button.locked { background:linear-gradient(#9aa39b,#6f7a70); border-color:#3c453d;
+    color:#2c332d; box-shadow:0 3px 0 #3c453d; cursor:not-allowed; }
+  button .best { display:block; font-size:11px; font-weight:bold; color:#5c3c10; }
+  button.locked .best { color:#39413a; }
+  #again { margin-top:12px; font-size:17px; padding:11px 22px; }
+  .card.feast { background:radial-gradient(ellipse at 50% 38%, rgba(24,54,30,.52), rgba(6,20,10,.80)); }
+  .hidden { display:none !important; }
+  /* boot note: the failure witness — shown by the head trap script
+     if the engine cannot start or stumbles, never a silent black */
+  #errbox { position:absolute; top:0; right:0; bottom:0; left:0; z-index:60; display:none;
+    align-items:center; justify-content:center; text-align:center; padding:16px;
+    background:rgba(6,20,10,.94); color:#ffe9a8; font-size:14px; line-height:1.5; }
+</style>
+<script>
+/* Boot trap — the failure witness (SELF-ASSESSMENT rule: a failure
+   must testify, never die silent and black). Loaded before the game
+   scripts: any uncaught error is written on screen in plain
+   language, and if the engine has not booted within 6 s the note
+   says so. The static title panel beneath is plain HTML and paints
+   before any of this runs. */
+window.__bootErrors = [];
+function __showBootNote(msg){
+  var box = document.getElementById("errbox");
+  if (!box){ window.__bootErrors.push(msg); return; }
+  box.style.display = "flex";
+  box.textContent = "THE SQUIRREL HIT A SNAG — " + msg;
+}
+window.onerror = function(m){ __showBootNote("this device's engine stumbled: " + m); };
+document.addEventListener("DOMContentLoaded", function(){
+  if (window.__bootErrors.length) __showBootNote(window.__bootErrors[0]);
+});
+setTimeout(function(){
+  if (!window.__sqBootOk)
+    __showBootNote("the game engine did not start on this device. The painted scene is fine — the engine script could not run here.");
+}, 6000);
+</script>
+</head>
+<body>
+<div id="stage">
+  <img class="plate" id="p01" alt=""><img class="plate" id="p02" alt="">
+  <img class="plate" id="p03" alt=""><img class="plate" id="p04" alt="">
+  <img class="plate" id="p05" alt=""><img class="plate" id="p06" alt="">
+  <canvas id="cv" width="480" height="270"></canvas>
+  <img class="plate" id="p07" alt=""><img class="plate" id="p08" alt="">
+  <img class="plate" id="p09" alt=""><img class="plate" id="p10" alt="">
+  <img class="plate" id="p11" alt="">
+  <div class="fn" id="hud">
+    <div class="box" id="lvlname">FLYING SQUIRREL</div>
+    <div class="box">🌰 <span id="acorns">0</span> &nbsp;★ <span id="score">0</span></div>
+    <div class="box" id="tails">TAILS <span>●</span><span>●</span><span>●</span></div>
+  </div>
+  <div class="fn" id="banner"></div>
+
+  <div class="card" id="title">
+    <h1>APEX FLYING SQUIRREL</h1>
+    <h2>A dash for the Pile — every level banks into the next</h2>
+    <p><b>Tap / SPACE</b> to jump · <b>HOLD</b> to glide — the glide is your speed and your hawk-dodge.
+       The <b>chicken hawk</b> dives on slow ground feet. The <b>Air Fudd</b> can't shoot while he pumps:
+       count his pump strokes, watch for the <b>grab-up</b>, listen for the <b>safety click</b> — then MOVE. Bank your acorns at <b>the Pile</b>.</p>
+    <div class="lvrow" id="lvrow"></div>
+    <p class="small" id="titlebest"></p>
+    <p class="small">Three ruffles and the run is gotcha'd — cartoon rules, nobody gets hurt. Sound: tap anywhere once.</p>
+  </div>
+
+  <div class="card hidden" id="endcard">
+    <h1 id="endtitle">BANKED AT THE PILE!</h1>
+    <h2 id="endsub"></h2>
+    <p id="endbody"></p>
+    <div class="lvrow">
+      <button id="again">RUN IT AGAIN</button>
+      <button id="tomenu">LEVELS</button>
+    </div>
+    <p class="small" id="endbest"></p>
+  </div>
+
+  <div id="errbox"></div>
+</div>
+
+<script>
+"use strict";
+/* ============ Apex Flying Squirrel — one-file game ============
+   Stage: stacked plates (SPEC seats 0-9) behind a procedural
+   canvas game layer — the fishing line's hybrid treatment.
+   Plate MOTION is frame-trading only (timer trades, §C); the
+   game subjects are procedural and run on the game loop. */
+const PLATES = {"plate-01-void.png": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAeAAAAEOCAYAAABRmsRnAAADdUlEQVR42u3XsQkAIBAEQRVTYxuw//IexEBrMBGEmRIuWS630XcCAJ4qJgAAAQYAAQYABBgABBgAEGAAEGAAQIABQIABAAEGAAEGAAEGAAQYAAQYABBgABBgAECAAUCAAQABBgABBgABBgAEGAAEGAAQYAAQYABAgAFAgAEAAQYAAQYAAQYABBgABBgAEGAAEGAAQIABQIABAAEGAAEGAAEGAAQYAAQYABBgABBgAECAAUCAAQABBgABBgABBgAEGAAEGAAQYAAQYABAgAFAgAEAAQYAAQYAAQYABBgABBgAEGAAEGAAQIABQIABAAEGAAEGAAEGAAQYAAQYABBgABBgAECAAUCAAQABBgABBgABBgAEGAAEGAAQYAAQYABAgAFAgAEAAQYAAQYAAQYABBgABBgAEGAAEGAAQIABQIABAAEGAAEGAAQYAAQYAAQYABBgABBgAECAAUCAAQABBgABBgAEGAAEGAAEGAAQYAAQYABAgAFAgAEAAQYAAQYABBgABBgABBgAEGAAEGAAQIABQIABAAEGAAEGAAQYAAQYAAQYABBgABBgAECAAUCAAQABBgABBgAEGAAEGAAEGAAQYAAQYABAgAFAgAEAAQYAAQYABBgABBgABBgAEGAAEGAAQIABQIABAAEGAAEGAAQYAAQYAAQYABBgABBgAECAAUCAAQABBgABBgAEGAAEGAAEGAAQYAAQYABAgAFAgAEAAQYAAQYABBgABBgABBgAEGAAEGAAQIABQIABAAEGAAEGAAQYAAQYABBgABBgABBgAECAAUCAAQABBgABBgAEGAAEGAAQYAAQYAAQYABAgAFAgAEAAQYAAQYABBgABBgAEGAAEGAAEGAAQIABQIABAAEGgB/VFdMKAOABA4AAAwACDAACDAAIMAAIMAAgwAAgwAAgwCYAAAEGAAEGAAQYAAQYABBgABBgAECAAUCAAQABBgABBgABBgAEGAAEGAAQYAAQYABAgAFAgAEAAQYAAQYAAQYABBgABBgAEGAAEGAAQIABQIABAAEGAAEGAAEGAAQYAAQYABBgABBgAECAAUCAAQABBgABBgABBgAEGAAEGAAQYAAQYABAgAFAgAEAAQYAAQYAAQYABBgABBgAEGAAEGAAQIABQIABAAEGAAEGAAEGAAQYAAQYABBgABBgAODWAeoYBk/5vnB0AAAAAElFTkSuQmCC", "plate-02-sky.png": "data:image/png;base64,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", "plate-03-far-trees.png": "data:image/png;base64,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", "plate-04-canopy.png": "data:image/png;base64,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", "plate-05-light.png": "data:image/png;base64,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", "plate-06-scrim.png": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAeAAAAEOCAYAAABRmsRnAAAC2ElEQVR42u3auw2AMAxFUSeC/bdjEmqgpbccPjlnhDRXz0oEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAHft3LfVMwDAWEtENM8AAGN1TwAAFjAACDAAIMAAIMAAQC7APmIBgAUMABYwAGABA4AFDABYwABgAQMAAgwA7wuwEzQAWMAAYAEDABYwAAgwAJAIsBM0AFjAACDAAEBRgJ2gAcACBgABBgCKAuwEDQAWMAAIMABQFGAnaACwgAHAAgYALGAAEGAAIBFgJ2gAsIABwAIGACxgALCAAQABBgABBgAEGAAEGACm5wc0AAgwAMzBCRoAHgrw6RkAYCwnaAAQYACYgxM0AAgwAAgwACDAACDAAEAywIdnAAALGAAsYADAAgYACxgAEGAA+FSAnaABwAIGAAsYALCAAUCAAYBEgJ2gAcACBgABBgCKAuwEDQAWMAAIMABQFGAnaACwgAFAgAGAogA7QQOABQwAFjAAYAEDgAADAIkAO0EDgAUMABYwAGABA4AFDAAIMAB8K8BO0ABgAQPA/3VPAAAWMAAIMAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAvMEFSU4tKb/DAw0AAAAASUVORK5CYII=", "plate-07-leaves-a.png": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAeAAAAEOCAYAAABRmsRnAAAFsUlEQVR42u3dPVLjShSAUcnlhB2QsxAyUodO2QgRGyElJCVjIc69A4d+kV+5PEZ0q3/Uks6pIhowlpjpT1fSiH7/sTt3Ix0Pp7Ff2v28f/e//dnz28vo9xTr8ekh6vM/X7/6DoCg9fqyxob0InY9TlmzU9qXyyY1XmN3WM3I5jyIaOGHBjAXlzX20ouhjzXFNznAa7X/2J2FGGD4bObYQadkfFuyzfEij08P2XbwFJPx8XAadfR1ibDT0gDhk/BU8W1tcMo2AdfYqS1PxP55AYSF+PpjjfG9bPvWX4d8ETYJA2uTetYyNMIhQ17r8b3d1smuAYdcN6hlzdM7wBLMLb6TBXgovi2FecwU7J8BQN3wzuG0871Br/op6JDA/rx/97VuxjL9Aixn4p2TbAEOOY8fM92WjrDwAiw3uC2ekbzuTrabsHLHd64Tr5uwgLWpccZyzpcmh1qxqfUDmmqnl37SCoAIlwvkUuObHOCQ/8c11c6rHVzTLyDC4hvTidEBrnXaeexr1Hz0mfgC5A3m0uJ7Tx97oXqq670p1xhKTcLCC5B3zc7Zj5ZuxLrXi+CbsKa+0SrlQn/uZ5AKL0B4D/5au9cw7UZNwKGncKfYcSnT8PX7DT06ElyAeWphCv6tIX3Km2shTCExXuvRFQDTRniok6MCbCIEQITTWrmJfTHxBWBuarcr5PsNTsBiC4BpuEzoBRYAIZ5gwhZgAIgMsjPEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAUFtvFwDAv/Yfu3PM53++fkU1VYABENvI2OaIsgADILyF3QuxAAMgvJVch1iAARDeCUIswACI7wRGB/j57eXXDfl5/xZ2AMQ3V4CHoivGAIhvuE3IG3t+ezmPiW/q1wLAUvW3Ab69VTpnPE3DAJh+u+54OHWboTebe3I1CQOwVsfD6f+Pruu67dARw+WTAIA0j08P3XVbN38VOjdTMABCfBNgEy8ASxL7CxJq2opvmNAL+S3/sAFoZwru9x+7c+34zuVu6NS758QYYBnreQl97WuyU8U3Zjsv5+dzEWIAEf4nwENvqMRkXDPAYw4ucsdXiAHGxbDEmtlShPuYN5Ma5FrxTZ3qRRignSl0iSE+Hk5xAU6JcY345jydXirCAgwsVelLfUsKcVKAYyNcOsAlrmWLMED5tTdmrS21ftYM8a8P4mghUC3Ed8yUD7Cm8OZae2Me/lQqlDUGo9vt3KS+4NQR9mQtgHmGNyXEc4vwve3a5HjhVibhOXD6GZhzfGt8n6VE+K9HO29rbJBfQwggvrHxmmq4u0Q49nR37IHDpvSGzDm+HsgBMN2lvntBq7mOfr5+9aHfb8zUvi21k8RXeAGW4HYNv52Mx54y71PvKGshvrmPznLFV3gBE3D+9bi1tXXs/kmagO/Ft/bU22J8hRegnP3H7ryEdfY/gOiBYBRW5FkAAAAASUVORK5CYII=", "plate-08-leaves-b.png": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAeAAAAEOCAYAAABRmsRnAAAFk0lEQVR42u3dPVLjMBiA4dhDkxukz0HoaClpuQgVF6GlpKXjIPTcgJItdrwTsvmR7U+ybD/PDBXZkDgevZEte5uHl/ufTaCvz++kx308vzepz3n7dBf6Go/t9tuw53p9fGs2ADOVe7yNHIcPx9volpXo4E2ujXjtBXQfcp8Ql9hYkTEGEN/0cThl/J3DJGe33yZFuJ3628yUH/iYby4AlHdqplvT7LdPA9upX0BKhEvPkr8+vweHuMYdASDFlEck+xx9XMo429ayUW+f7n4uhXiKHUOEARGuK75zGmevva+2to1bW4SHEmFAhIf3YQ2nA9upN/Icvp2JMLDGCOccb3f77ckujDkFKMAL+3YGQLwutMc/QyZtc738s8oAp6yMzv3tLHLWDsD6xt5rM/lqZ8CplyflCPG5QyMAa1P6iGPq2Hs8661xFnytJVUfgu5zjXDUTuKuWAD1xSplbK11zO3e2/H7a0otFBpzUn1IXFPjnWumK77AkkTfNGno2Js6tta6CPawhUUCHLGiLddhkBzvX3wBIZ4mvHOKcPYARy0nz30eImI7CC8gxOlj+rVxN2pMrS3ERQIceS1X6YUAKdtFcAH6LZqd6jXWFOGuHdkCHH0htWt/AZh7hA8nbuH/HWGOO5iILwBLE3IZ0qm7mIgvADWZ+rTh8d8fFOBztw4TXwBEOO3v9j4HXOom2eILQE4lzglfCn7YIqzuj0QsTbdbADDXGKfOspuc17/OYWk6AIwJ8tDD2qMD7FpYAOhv1Cpo8QWAYQZdByy8AFAowKILAAUCLLgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAwKI1fR58+3T3k/K4j+f3xqYFgPMdbfo8eAgxBkB0T8yAH17uf/3i9fGtiQivEAOwNMfNvObr8/vs7/4L8KUHCzEAgjvcYWN/BTh3fEUYgLVF95yb0vHdbP4e3hZhANYY3k5rkwMgvmXj+y/AJWe/h7Pg6IVeADCH+G42EyzCOschaQCWHt2LAZ4yxqUi7IYiAOJbdYCnCHKO6EUd6hZkYO0ujae1j5G1hHdQgEuFOOJDzH1+WYwB0Z3PGFlbfDebg8uQ1r6znLLbb69+mN2dwwCMpef/7aXx9Jyo8bXG+A6eAdc8C46c+fbZYYQYEN/4sTVifK01wG2pDTjHHabPl4yHl/ufWj9kgFri242tfcfXpcV3VIBzR7jvDpBrh+k70xdhgPgQL3FsHX0nrJoiXAsRBsx+4yc6SxtbWzuDCAPUMBteG/eCFmEACn7R6H4WE+Bc15yNPcTeLc4SY4BxhqyGnvoKlcPgHs/y24gnryWs0RGOPr8txMBaJzNTxLcGlzoyKsA1XgscsfPs9tusi8uEGCA9VGPjO3W8u6Ycv8c/iexnAdzR37YAAAAASUVORK5CYII=", "plate-09-glint-a.png": "data:image/png;base64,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", "plate-10-glint-b.png": "data:image/png;base64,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", "plate-11-vignette.png": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAeAAAAEOCAYAAABRmsRnAAAEiklEQVR42u3ZyU4CQRiFUZFm6rDkYX1olwbnYWMlxsQJpOm+/zkroga1avFx07N+t726AAAGdekIAGB43YfXe8cBAIPoLWAAOPMCbu4cCwCcxLq9sIABYCQLuLl1PADwLzafv2ABA8DIFnDjmTAAHGb91TcsYAAY6QJu7h0XAPzK6qcfsIABYOQL2BIGgCOXrwUMABNbwJYwABy4fC1gAJjoAraEAbB8D2QBA8BEF3Dz4DgBKGJ57BtYwAAw8QVsCQNg+VrAAFBrAVvCAFi+FjAA1FrAzaNjBmCiFqd6YwsYAEIXcPPkuAHQRwsYAEos4MYzYQDGajHUL7KAAaDIAm48EwagbA8tYAAotoAtYQDKdtACBoCiC7h5dh0ADGR+7j/AAgaA4gvYEgYgfvlawABgAVvCANRYvhYwAFjA33pxTQCkDU0LGAAsYEsYgBoD0wIGAAvYEgagxrC0gAHAAv6TV9cHwLuZqQ4ARC9gSxiA2VT/cAsYAAQYAAQYADiRLu0f2l/fuFWAUP1uawEDAAIMAAIMAAgwAAgwACDAACDAACDAAIAAA4AAAwACDAACDAAIMAAIMAAgwAAgwAAgwACAAAOAAAMAAgwAAgwACDAACDAAIMAAIMAAIMAAgAADgAADAAIMAAIMAAgwAAgwACDAACDAACDAAIAAA4AAAwACDAACDAAIMAAIMAAgwAAgwAAgwACAAAOAAAMAAgwAAgwACDAACDAAIMAAIMAAIMAAgAADgAADAAIMAAIMAAgwAAgwACDAACDAACDAAIAAA4AAAwACDAACDAAIMAAIMAAgwAAgwAAgwACAAAOAAAMAAgwAAgwACDAACDAAIMAAIMAAIMAAgAADgAADAAIMAAIMAAgwAAgwACDAACDAAIAAA4AAA4AAAwACDAACDAAIMAAIMAAgwAAgwACAAAOAAAOAAAMAAgwAAgwACDAACDAAIMAAIMAAgAADgAADgAADAAIMAAIMAAgwAAgwACDAACDAAIAAA4AAA4AAAwACDAACDAAIMAAIMAAgwAAgwACAAAOAAAOAAAMAAgwAAgwACDAACDAAIMAAIMAAgAADgAADgAADAAIMAAIMAAgwAAgwACDAACDAAIAAA4AAA4AAAwACDAACDAAIMAAIMAAgwAAgwACAAAOAAAOAAAMAAgwAAgwACDAACDAAIMAAIMAAgAADgAADgAADAAIMAAIMAAgwAITo0v6hfrd1qwBYwACAAAOAAANAVQnPgGeuEQALGACIXsCWLwAWMACQvYB9aADAAgYAshewDwsAWMAAQPYC9iEBAAsYAMhewHPXA4AFDABEL2DLFwALGADIXsCWLwAWMACQvYA71wCABQwARK9PyxcACxgAyF6hC8cOgAUMAEQvYM98AcACBoDsBeyZLwBYwACQvYCXjhcALGAAiF7Ali8AWMAAkL2ALV8AsIABIHsBrxwjAFjAABC9gC1fALCAASB7AVu+AGABA0D2ArZ8AcACBoDsBbx2TABgAQNA9ALeOB4AsIABIHoBe+YLABYwAGQv4N5xAMAw3gAcgB7EmjQGcAAAAABJRU5ErkJggg=="};
+const PKEY = { "plate-01-void.png":"p01","plate-02-sky.png":"p02",
+  "plate-03-far-trees.png":"p03","plate-04-canopy.png":"p04",
+  "plate-05-light.png":"p05","plate-06-scrim.png":"p06",
+  "plate-07-leaves-a.png":"p07","plate-08-leaves-b.png":"p08",
+  "plate-09-glint-a.png":"p09","plate-10-glint-b.png":"p10",
+  "plate-11-vignette.png":"p11" };
+for (const k in PLATES) document.getElementById(PKEY[k]).src = PLATES[k];
+
+/* frame-trading: leaf frame set (2) + glint set (2), staggered
+   dwells 2.6s / 3.4s, 1.1s crossfades (CSS), OBSERVED only */
+let leafA = true, glintA = true;
+function tradeLeaves(){ leafA = !leafA;
+  document.getElementById("p07").style.opacity = leafA ? 1 : 0;
+  document.getElementById("p08").style.opacity = leafA ? 0 : 1; }
+function tradeGlints(){ glintA = !glintA;
+  document.getElementById("p09").style.opacity = glintA ? .85 : .15;
+  document.getElementById("p10").style.opacity = glintA ? .15 : .85; }
+document.getElementById("p08").style.opacity = 0;
+document.getElementById("p10").style.opacity = .15;
+setInterval(()=>{ if(!document.hidden) tradeLeaves(); }, 2600);
+setInterval(()=>{ if(!document.hidden) tradeGlints(); }, 3400);
+
+/* ---------- tiny synth (pump squeaks, wheeze, puff, ding) ---------- */
+let AC = null;
+function audio(){ if(!AC){ try{ AC = new (window.AudioContext||window.webkitAudioContext)(); }catch(e){} }
+  if(AC && AC.state === "suspended") AC.resume(); }
+function blip(f0, f1, dur, type, vol){ if(!AC) return;
+  const t = AC.currentTime, o = AC.createOscillator(), g = AC.createGain();
+  o.type = type || "sine"; o.frequency.setValueAtTime(f0, t);
+  o.frequency.exponentialRampToValueAtTime(Math.max(30,f1), t + dur);
+  g.gain.setValueAtTime(vol || .12, t);
+  g.gain.exponentialRampToValueAtTime(.001, t + dur);
+  o.connect(g); g.connect(AC.destination); o.start(t); o.stop(t + dur); }
+const sfx = {
+  squeak(){ blip(880, 1320, .09, "square", .05); },       /* pump stroke */
+  wheeze(){ blip(620, 140, .38, "sawtooth", .06); },      /* over-pump */
+  puff(){ blip(300, 90, .16, "triangle", .14); },         /* the shot */
+  click(){ blip(1900, 800, .035, "square", .10); },       /* the safety, coming off */
+  ding(){ blip(1240, 1560, .09, "sine", .09); },          /* acorn */
+  gold(){ blip(1040, 1760, .16, "sine", .11); },
+  scree(){ blip(1500, 2100, .22, "sawtooth", .07); },     /* hawk tell */
+  thud(){ blip(180, 60, .2, "triangle", .16); },          /* ruffle */
+  fanfare(){ [523,659,784,1046].forEach((f,i)=>setTimeout(()=>blip(f,f,.22,"triangle",.12), i*110)); }
+};
+
+/* ---------- records (in-container, local class) ---------- */
+const store = {
+  get(k, d){ try{ const v = localStorage.getItem("fsq_"+k); return v===null? d : JSON.parse(v); }catch(e){ return d; } },
+  set(k, v){ try{ localStorage.setItem("fsq_"+k, JSON.stringify(v)); }catch(e){} }
+};
+
+/* ---------- levels: the ladder — each banks into the next ---------- */
+/* Fudd cycle (the shot clock, readable by design):
+   pop .25s -> STOP .50s -> PUMP strokes x .42s -> GRAB-UP .35s
+   -> SAFETY CLICK .30s -> FIRE -> recover .80s -> duck. The
+   safety beat is protocol, played straight: the gun cannot fire
+   until the safety clicks off, and the click always precedes the
+   puff — one more beat the player learns to hear. Strokes = base
+   + per-spot variation; 5 strokes = over-pumped = wheeze + fizzle. */
+const FUDD = { pop:.25, stop:.50, stroke:.42, grab:.35, safety:.30, recover:.80 };
+const LEVELS = [
+  { name:"LEVEL 1 · BACKYARD DASH", speed:106, length:2700, boss:false,
+    gaps:[46,80], seg:[300,430], fudds:[{x:1550, v:0}],
+    hawks:[950], gold:3 },
+  { name:"LEVEL 2 · TREETOP ZOOM", speed:128, length:3500, boss:false,
+    gaps:[60,105], seg:[260,390], fudds:[{x:1350, v:1},{x:2550, v:2}],
+    hawks:[850, 2050, 2950], gold:4 },
+  { name:"LEVEL 3 · THE LONG WAY HOME", speed:148, length:4300, boss:false,
+    gaps:[74,128], seg:[230,350], fudds:[{x:1200, v:2},{x:2400, v:0},{x:3500, v:2}],
+    hawks:[800, 1800, 2700, 3600], gold:5 },
+  { name:"BOSS · AIR GUN RANGE FLY-THROUGH", speed:136, length:4700, boss:true,
+    gaps:[150,240], seg:[150,230], fudds:[{x:820, v:0},{x:1500, v:1},{x:2180, v:2},
+      {x:2900, v:0},{x:3620, v:1},{x:4280, v:2}],
+    hawks:[2450], gold:8 },
+];
+
+/* seeded rng (bench determinism) */
+let seed = 369;
+function rnd(){ seed |= 0; seed = seed + 0x6D2B79F5 | 0;
+  let t = Math.imul(seed ^ seed >>> 15, 1 | seed);
+  t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
+  return ((t ^ t >>> 14) >>> 0) / 4294967296; }
+</script>
+
+<script>
+/* ---------- world generation ---------- */
+const W2 = 480, H2 = 270, SQX = 108;           /* squirrel screen x */
+let G = null;                                   /* live game state */
+
+function genWorld(L){
+  seed = 369 + L.length;                        /* same course every run */
+  const plats = [], acorns = [], fudds = [];
+  let x = -80;
+  const groundY = 226;
+  while (x < L.length){
+    const len = L.seg[0] + rnd() * (L.seg[1] - L.seg[0]);
+    let y = groundY;
+    if (L.boss){ y = 132 + Math.floor(rnd() * 3) * 34; }        /* sparse perches */
+    else if (rnd() < .45){ y = groundY - Math.floor(rnd() * 3) * 30; }
+    plats.push({ x0:x, x1:x + len, y });
+    /* acorn line along the platform + an arc over the gap after it */
+    const n = Math.floor(len / 52);
+    for (let i = 1; i <= n; i++)
+      acorns.push({ x: x + i * 52, y: y - 26, gold:false, taken:false });
+    const gap = L.gaps[0] + rnd() * (L.gaps[1] - L.gaps[0]);
+    for (let i = 0; i < 3; i++)
+      acorns.push({ x: x + len + gap * (0.25 + 0.25 * i),
+        y: y - 34 - Math.sin(Math.PI * (i + 1) / 4) * 26, gold:false, taken:false });
+    x += len + gap;
+  }
+  plats.push({ x0: L.length, x1: L.length + 700, y: groundY });  /* the Pile grounds */
+  for (let i = 0; i < L.gold; i++){                              /* golden acorns */
+    const a = acorns[Math.floor(rnd() * acorns.length)];
+    if (a) { a.gold = true; a.y -= 14; }
+  }
+  for (const f of L.fudds)
+    fudds.push({ x: f.x, v: f.v, strokes: 3 + f.v, phase:"hidden", t:0,
+      fired:false, over: (3 + f.v) >= 5, bonk:0 });
+  return { plats, acorns, fudds,
+    hawks: L.hawks.map(hx => ({ at: hx, phase:"idle", t:0, x:0, y:0, dx:0, dy:0 })) };
+}
+
+function newGame(li){
+  const L = LEVELS[li];
+  const w = genWorld(L);
+  G = { li, L, world: 0, sq: { y: w.plats[0].y - 14, vy: 0, onGround: true,
+        glide: false, run: 0, spin: 0 }, acorns: 0, score: 0, tails: 3, invuln: 0,
+      plats: w.plats, nuts: w.acorns, fudds: w.fudds, hawks: w.hawks,
+      puffs: [], over: false, won: false, time: 0, msg: "", msgT: 0,
+      perch: { world: 0, y: w.plats[0].y - 14 }, falls: 0 };
+  document.getElementById("lvlname").textContent = L.name;
+  document.getElementById("title").classList.add("hidden");
+  document.getElementById("endcard").classList.add("hidden");
+  banner(L.boss ? "THE AIR GUN RANGE — FLY IT!" : "GO! GET TO THE PILE!", false, 1300);
+  syncHud();
+}
+
+function platAt(wx, y){
+  let best = null;
+  for (const p of G.plats)
+    if (wx >= p.x0 && wx <= p.x1 && p.y >= y - 2 && (!best || p.y < best.y)) best = p;
+  return best;
+}
+
+function ruffle(why){
+  if (G.invuln > 0 || G.over) return;
+  G.tails--; G.invuln = 1.6; G.sq.spin = 6.2; sfx.thud();
+  banner(why, true, 1100); syncHud();
+  if (G.tails <= 0) gotcha();
+}
+/* THE FALL RULE (owner's ruling, Nov 24, 2026, 23:51 EST):
+   falling through a hole or below a branch costs exactly one
+   life — charged through the three-ruffle accounting above —
+   and the run goes on: fast respawn at the last perch. Only
+   the last life ends the run. (The pre-ruling code bounced him
+   in a pit below the lowest perch, where no landing sweep
+   could catch him — one fall could chain to a gotcha.) */
+function fallOut(){
+  G.falls++;
+  ruffle("DOWN HE GOES!");
+  if (G.over) return;               /* the last life: gotcha stands */
+  G.world = G.perch.world; G.sq.y = G.perch.y; G.sq.vy = 0;
+  G.sq.onGround = true; G.sq.glide = false; G.sq.spin = 0;
+}
+function gotcha(){
+  G.over = true;
+  const best = Math.max(store.get("best_" + G.li, 0), G.score);
+  store.set("best_" + G.li, best);
+  showEnd("GOTCHA'D!", "The hawk and the Fudd got you this time — cartoon rules, shake it off.",
+    "Score ★ " + G.score + " · Acorns banked on the way: " + G.acorns +
+    ". The Pile is still out there, and now you know the pump rhythm.",
+    "BEST ON THIS LEVEL ★ " + best);
+}
+function winLevel(){
+  G.won = true; G.over = true;
+  const banked = G.acorns * 10, timeBonus = Math.max(0, 300 - Math.floor(G.time) * 2);
+  G.score += banked + timeBonus;
+  const best = Math.max(store.get("best_" + G.li, 0), G.score);
+  store.set("best_" + G.li, best);
+  store.set("runs_" + G.li, store.get("runs_" + G.li, 0) + 1);
+  const unl = store.get("unlocked", 0);
+  if (G.li + 1 < LEVELS.length && G.li + 1 > unl) store.set("unlocked", G.li + 1);
+  sfx.fanfare();
+  if (G.li === LEVELS.length - 1){
+    feastMode = true;
+    showEnd("THE GREAT HOARD!", "You flew the whole range — and the Pile was worth it.",
+      "The hoard spills over: acorns past counting, the whole colony fed till spring. " +
+      "Final score ★ " + G.score + " (banked " + banked + " + time bonus " + timeBonus + "). " +
+      "Every level on the ladder is yours — run it again and beat your own best.",
+      "BEST ON THE BOSS ★ " + best);
+  } else {
+    showEnd("BANKED AT THE PILE!", LEVELS[G.li + 1].name + " is unlocked — the ladder climbs.",
+      "Acorns banked: " + G.acorns + " (+" + banked + ") · time bonus +" + timeBonus +
+      " · total ★ " + G.score + ". The goodness waits at the top of the ladder.",
+      "BEST ON THIS LEVEL ★ " + best);
+  }
+  syncHud();
+}
+function showEnd(t, sub, body, best){
+  const card = document.getElementById("endcard");
+  card.classList.toggle("feast", feastMode);
+  document.getElementById("endtitle").textContent = t;
+  document.getElementById("endsub").textContent = sub;
+  document.getElementById("endbody").textContent = body;
+  document.getElementById("endbest").textContent = best;
+  document.getElementById("again").textContent =
+    (G && G.won && G.li + 1 < LEVELS.length) ? "NEXT LEVEL" : "RUN IT AGAIN";
+  document.getElementById("endcard").classList.remove("hidden");
+}
+
+/* ---------- HUD / banner ---------- */
+let bannerTimer = null;
+function banner(txt, warn, ms){
+  const b = document.getElementById("banner");
+  b.textContent = txt; b.className = "fn" + (warn ? " warn" : "");
+  b.style.opacity = 1;
+  clearTimeout(bannerTimer);
+  bannerTimer = setTimeout(() => b.style.opacity = 0, ms || 1200);
+}
+function syncHud(){
+  document.getElementById("acorns").textContent = G ? G.acorns : 0;
+  document.getElementById("score").textContent = G ? G.score : 0;
+  const spans = document.querySelectorAll("#tails span");
+  spans.forEach((s, i) => s.className = (G && i < G.tails) ? "" : "lost");
+}
+
+/* ---------- input: one button, two moves ---------- */
+let held = false;
+function press(){ audio();
+  if (!G || G.over) return;
+  held = true;
+  if (G.sq.onGround){ G.sq.vy = -535; G.sq.onGround = false; }
+}
+function release(){ held = false; }
+addEventListener("keydown", e => {
+  if (e.code === "Space" || e.code === "ArrowUp"){ e.preventDefault(); press(); }
+  if (e.code === "Enter" && !G) newGame(store.get("unlocked", 0));
+});
+addEventListener("keyup", e => { if (e.code === "Space" || e.code === "ArrowUp") release(); });
+const st = document.getElementById("stage");
+st.addEventListener("pointerdown", e => { if (e.target.tagName !== "BUTTON") press(); });
+addEventListener("pointerup", release);
+addEventListener("pointercancel", release);
+/* fallbacks for watch-class WebViews without Pointer Events */
+st.addEventListener("touchstart", e => { if (e.target.tagName !== "BUTTON"){ e.preventDefault(); press(); } }, { passive:false });
+addEventListener("touchend", release);
+addEventListener("touchcancel", release);
+st.addEventListener("mousedown", e => { if (e.target.tagName !== "BUTTON") press(); });
+addEventListener("mouseup", release);
+
+/* scale-to-fit: the stage is a fixed 960x540 design box and fit()
+   scales it WHOLE — canvas, cards, buttons, words — into whatever
+   viewport the device offers, so the full frame including the
+   bottom controls fits in either orientation and nothing is ever
+   trimmed (field defect: portrait handset cut the bottom buttons,
+   Nov 22, 2026). The CSS vw/vh sizing underneath is the no-JS
+   first-paint fallback only. */
+function fit(){
+  const s = Math.min(innerWidth / 960, innerHeight / 540);
+  st.style.width = "960px"; st.style.height = "540px";
+  st.style.transform = "translate(-50%,-50%) scale(" + s + ")";
+}
+addEventListener("resize", fit);
+addEventListener("orientationchange", fit);
+fit();
+
+/* ---------- the update ---------- */
+function update(dt){
+  if (!G || G.over) return;
+  G.time += dt;
+  const sq = G.sq;
+  sq.glide = held && !sq.onGround && sq.vy > -40;
+  const spd = G.L.speed * (sq.glide ? 1.32 : 1);
+  G.world += spd * dt;
+  G.score += Math.floor(spd * dt * 0.06);
+  const wx = G.world + SQX;
+
+  /* vertical physics — swept landing: feet crossing a platform
+     top this frame land on it, at any frame rate */
+  if (!sq.onGround){
+    const prevFeet = sq.y + 14;
+    sq.vy += (sq.glide ? 620 : 1500) * dt;
+    if (sq.glide && sq.vy > 58) sq.vy = 58;
+    sq.y += sq.vy * dt;
+    if (sq.spin > 0) sq.spin -= dt * 4;
+    if (sq.vy >= 0){
+      const newFeet = sq.y + 14;
+      let land = null;
+      for (const p of G.plats)
+        if (wx >= p.x0 && wx <= p.x1 && prevFeet <= p.y + 1 &&
+            newFeet >= p.y && (!land || p.y < land.y)) land = p;
+      if (land){ sq.y = land.y - 14; sq.vy = 0; sq.onGround = true; }
+    }
+    if (sq.y > 292){ fallOut(); }
+  } else {
+    const p = platAt(wx, sq.y + 16);
+    if (!p || p.y !== sq.y + 14){ sq.onGround = false; sq.vy = 10; }
+    if (sq.onGround){ G.perch.world = G.world; G.perch.y = sq.y; }
+    sq.run += dt * (spd / 14);
+  }
+  if (G.invuln > 0) G.invuln -= dt;
+
+  /* acorns */
+  for (const a of G.nuts){
+    if (a.taken) continue;
+    const dx = a.x - wx, dy = a.y - sq.y;
+    if (dx * dx + dy * dy < 26 * 26){
+      a.taken = true; G.acorns++;
+      G.score += a.gold ? 50 : 10;
+      a.gold ? sfx.gold() : sfx.ding(); syncHud();
+    }
+  }
+
+  /* the Pile */
+  if (wx >= G.L.length) winLevel();
+
+  /* --- the Air Fudd: stop -> PUMP -> grab-up -> shot --- */
+  for (const f of G.fudds){
+    const rel = f.x - wx;
+    f.t += dt;
+    if (f.phase === "hidden" && rel < 470 && rel > -60){ f.phase = "pop"; f.t = 0; }
+    else if (f.phase === "pop" && f.t >= FUDD.pop){ f.phase = "stop"; f.t = 0; }
+    else if (f.phase === "stop" && f.t >= FUDD.stop){
+      f.phase = "pump"; f.t = 0; f.done = 0;
+      banner("HE'S PUMPING…", false, 800);
+    }
+    else if (f.phase === "pump"){
+      const strokeNo = Math.floor(f.t / FUDD.stroke);
+      if (strokeNo > (f.done || 0) && strokeNo <= f.strokes){
+        f.done = strokeNo; sfx.squeak();
+        if (f.over && strokeNo === f.strokes) sfx.wheeze();
+      }
+      if (f.t >= f.strokes * FUDD.stroke){ f.phase = "grab"; f.t = 0;
+        f.aimY = sq.y;                       /* his aim sets on the grab-up */
+        banner("HE GRABBED IT — MOVE!", true, 700); }
+    }
+    else if (f.phase === "grab" && f.t >= FUDD.grab){
+      f.phase = "safety"; f.t = 0; sfx.click();   /* safety OFF — the click is the beat */
+      banner("CLICK — SAFETY'S OFF!", true, 600);
+    }
+    else if (f.phase === "safety" && f.t >= FUDD.safety){
+      f.phase = "recover"; f.t = 0;
+      if (rel < -46){
+        /* you out-ran his whole cycle — no shot, just the fist-shake */
+        f.bonk = 1.2;
+      } else {
+        f.fired = true; sfx.puff();
+        const tx = SQX, ty = f.aimY, fx = f.x - G.world, fy = 196;
+        let vx = tx - fx, vy = ty - fy;
+        const m = Math.hypot(vx, vy) || 1;
+        const ps = f.over ? 118 : 215;                 /* over-pumped = fizzle */
+        G.puffs.push({ x: fx, y: fy, vx: vx / m * ps, vy: vy / m * ps,
+          r: f.over ? 5 : 7.5, fizzle: f.over, life: 3.2 });
+        if (f.over) f.bonk = 1.2;                      /* hat-pop comedy */
+      }
+    }
+    else if (f.phase === "recover" && f.t >= FUDD.recover){ f.phase = "done"; }
+    if (f.bonk > 0) f.bonk -= dt;
+  }
+
+  /* puffs */
+  for (const p of G.puffs){
+    p.x += p.vx * dt; p.y += p.vy * dt; p.vy += (p.fizzle ? 150 : 26) * dt;
+    p.life -= dt;
+    const dx = p.x - SQX, dy = p.y - G.sq.y;
+    if (dx * dx + dy * dy < (p.r + 13) * (p.r + 13)){
+      p.life = 0; ruffle("POOF! RUFFLED!");
+    }
+  }
+  G.puffs = G.puffs.filter(p => p.life > 0 && p.x > -30 && p.y < 290);
+
+  /* --- the chicken hawk: tell -> dive -> climb --- */
+  for (const h of G.hawks){
+    if (h.phase === "idle" && wx >= h.at){ h.phase = "tell"; h.t = 0;
+      sfx.scree(); banner("SCREE! HAWK!", true, 1000); }
+    else if (h.phase === "tell"){
+      h.t += dt;
+      h.x = SQX + 150 - h.t * 90; h.y = 34 + Math.sin(h.t * 9) * 6;
+      if (h.t >= 1.1){
+        h.phase = "dive"; h.t = 0;
+        h.dx = SQX; h.dy = G.sq.y;                    /* aims where you ARE */
+      }
+    }
+    else if (h.phase === "dive"){
+      h.t += dt;
+      const k = Math.min(1, h.t / .55);
+      h.x += (h.dx - h.x) * k * .55; h.y += (h.dy - h.y) * k * .55;
+      const dx = h.x - SQX, dy = h.y - G.sq.y;
+      if (dx * dx + dy * dy < 24 * 24) { ruffle("THE HAWK GOT A RUFFLE IN!"); h.phase = "climb"; h.t = 0; }
+      if (h.t >= .55){ h.phase = "climb"; h.t = 0; }
+    }
+    else if (h.phase === "climb"){
+      h.t += dt; h.y -= 130 * dt; h.x += 60 * dt;
+      if (h.t >= .7) h.phase = "gone";
+    }
+  }
+  syncHud();
+}
+</script>
+
+<script>
+/* ---------- drawing: cover-illustration symbols, flat paint ---------- */
+/* watch-engine insurance: the canvas ellipse call arrived in
+   Chrome 48 — if a very old WebView lacks it, draw the ellipse
+   from arc + scale instead of dying mid-frame. */
+if (window.CanvasRenderingContext2D && !CanvasRenderingContext2D.prototype.ellipse){
+  CanvasRenderingContext2D.prototype.ellipse = function(x, y, rx, ry, rot, a0, a1){
+    this.save(); this.translate(x, y); this.rotate(rot); this.scale(rx, ry);
+    this.arc(0, 0, 1, a0, a1); this.restore();
+  };
+}
+const cv = document.getElementById("cv"), cx2 = cv.getContext("2d");
+let feastMode = false, T = 0;
+
+/* rounded rect, hand-rolled from arcTo: the native round-rect
+   canvas call needs Chrome 99 and a watch WebView without it threw
+   "cx2.roundRect is not a function" on the first gameplay frame,
+   killing the loop (measured in the degraded-runtime probe). */
+function rr(x, y, w, h, r){
+  r = Math.min(r, w / 2, h / 2);
+  cx2.beginPath();
+  cx2.moveTo(x + r, y);
+  cx2.arcTo(x + w, y, x + w, y + h, r);
+  cx2.arcTo(x + w, y + h, x, y + h, r);
+  cx2.arcTo(x, y + h, x, y, r);
+  cx2.arcTo(x, y, x + w, y, r);
+  cx2.closePath();
+}
+
+function drawAcorn(x, y, gold){
+  cx2.save(); cx2.translate(x, y);
+  cx2.fillStyle = gold ? "#e8a91c" : "#a5672a";
+  cx2.beginPath(); cx2.ellipse(0, 2, 5.5, 7, 0, 0, 7); cx2.fill();
+  cx2.fillStyle = gold ? "#8a5a08" : "#5f3c14";
+  cx2.beginPath(); cx2.ellipse(0, -3.5, 6.4, 3.4, 0, Math.PI, 0); cx2.fill();
+  cx2.fillRect(-1, -9, 2, 4);
+  if (gold){ cx2.fillStyle = "rgba(255,240,170,.9)";
+    cx2.fillRect(-8, -1, 3, 1.6); cx2.fillRect(5, 3, 3, 1.6); }
+  cx2.restore();
+}
+
+function drawSquirrel(x, y, t){
+  const sq = G.sq;
+  cx2.save(); cx2.translate(x, y);
+  if (sq.spin > 0) cx2.rotate(Math.sin(sq.spin * 9) * .5);
+  if (G.invuln > 0 && Math.floor(T * 14) % 2) cx2.globalAlpha = .45;
+  const wag = Math.sin(t * 7) * 3;
+  /* tail — the big flag */
+  cx2.strokeStyle = "#8a6844"; cx2.lineWidth = 7; cx2.lineCap = "round";
+  cx2.beginPath(); cx2.moveTo(-13, 4);
+  cx2.quadraticCurveTo(-24, -8 + wag, -17, -19 + wag); cx2.stroke();
+  cx2.strokeStyle = "#a87f52"; cx2.lineWidth = 4;
+  cx2.beginPath(); cx2.moveTo(-13, 4);
+  cx2.quadraticCurveTo(-22, -7 + wag, -16, -17 + wag); cx2.stroke();
+  /* glide membrane — the signature move */
+  if (sq.glide){
+    cx2.fillStyle = "rgba(216,178,128,.92)";
+    cx2.beginPath(); cx2.moveTo(10, -2); cx2.lineTo(-12, 10); cx2.lineTo(2, 10);
+    cx2.closePath(); cx2.fill();
+    cx2.strokeStyle = "#8a6844"; cx2.lineWidth = 1.4; cx2.stroke();
+  }
+  /* body + belly */
+  cx2.fillStyle = "#966f47";
+  cx2.beginPath(); cx2.ellipse(0, 0, 14, 9, -.12, 0, 7); cx2.fill();
+  cx2.fillStyle = "#ecd9ae";
+  cx2.beginPath(); cx2.ellipse(3, 3, 8.5, 5, -.1, 0, 7); cx2.fill();
+  /* legs */
+  cx2.strokeStyle = "#7a5636"; cx2.lineWidth = 3;
+  const lp = sq.onGround ? Math.sin(sq.run * 6) * 6 : 2;
+  cx2.beginPath(); cx2.moveTo(-7, 7); cx2.lineTo(-7 + lp, 12);
+  cx2.moveTo(7, 7); cx2.lineTo(7 - lp, 12); cx2.stroke();
+  /* head + ear tufts + eye */
+  cx2.fillStyle = "#a87f52";
+  cx2.beginPath(); cx2.arc(13, -6, 7.5, 0, 7); cx2.fill();
+  cx2.strokeStyle = "#a87f52"; cx2.lineWidth = 2;
+  cx2.beginPath(); cx2.moveTo(9, -12); cx2.lineTo(8, -16);
+  cx2.moveTo(14, -13); cx2.lineTo(15, -17); cx2.stroke();
+  cx2.fillStyle = "#201409";
+  cx2.beginPath(); cx2.arc(15.5, -7, 1.7, 0, 7); cx2.fill();
+  cx2.fillStyle = "#d98c5f";
+  cx2.beginPath(); cx2.arc(20, -4.5, 1.8, 0, 7); cx2.fill();
+  cx2.restore();
+}
+
+function drawHawk(h, t){
+  if (h.phase === "idle" || h.phase === "gone") return;
+  /* the tell you can read: the shadow */
+  cx2.fillStyle = "rgba(10,20,10,.35)";
+  cx2.beginPath(); cx2.ellipse(h.x, 233, h.phase === "dive" ? 20 : 13, 4.5, 0, 0, 7); cx2.fill();
+  cx2.save(); cx2.translate(h.x, h.y);
+  const flap = h.phase === "tell" ? Math.sin(t * 10) * 8 : -4;
+  cx2.fillStyle = "#4b3a28";
+  cx2.beginPath(); cx2.ellipse(0, 0, 13, 6.5, 0, 0, 7); cx2.fill();
+  cx2.beginPath(); cx2.moveTo(-4, -2);
+  cx2.quadraticCurveTo(-22, -12 - flap, -34, -6 - flap);
+  cx2.quadraticCurveTo(-20, 2, -4, 3); cx2.closePath(); cx2.fill();
+  cx2.beginPath(); cx2.moveTo(4, -2);
+  cx2.quadraticCurveTo(22, -12 - flap, 34, -6 - flap);
+  cx2.quadraticCurveTo(20, 2, 4, 3); cx2.closePath(); cx2.fill();
+  cx2.fillStyle = "#e8e2d2";
+  cx2.beginPath(); cx2.arc(13, -2, 5, 0, 7); cx2.fill();
+  cx2.fillStyle = "#e8a91c";
+  cx2.beginPath(); cx2.moveTo(17, -2); cx2.lineTo(22, 0); cx2.lineTo(17, 2);
+  cx2.closePath(); cx2.fill();
+  if (h.phase === "dive"){ cx2.strokeStyle = "#e8a91c"; cx2.lineWidth = 2;
+    cx2.beginPath(); cx2.moveTo(-2, 6); cx2.lineTo(-2, 11);
+    cx2.moveTo(4, 6); cx2.lineTo(4, 11); cx2.stroke(); }
+  cx2.restore();
+}
+
+function drawFudd(f, t){
+  const x = f.x - G.world, base = 234;
+  if (x < -70 || x > W2 + 70) return;
+  /* his stump / range stand — always there, he pops from behind it */
+  if (G.L.boss){
+    cx2.fillStyle = "#6b4a26"; cx2.fillRect(x - 20, 208, 40, 26);
+    cx2.fillStyle = "#8a6238"; cx2.fillRect(x - 20, 208, 40, 5);
+    cx2.fillStyle = "#fff3cf"; cx2.font = "900 11px Trebuchet MS";
+    cx2.textAlign = "center"; cx2.fillText(String(G.fudds.indexOf(f) + 1), x, 224);
+  } else {
+    cx2.fillStyle = "#5f421f";
+    cx2.beginPath(); cx2.ellipse(x, 232, 24, 10, 0, 0, 7); cx2.fill();
+    cx2.fillStyle = "#77572c";
+    cx2.beginPath(); cx2.ellipse(x, 229, 24, 8, 0, 0, 7); cx2.fill();
+  }
+  if (f.phase === "hidden" || f.phase === "done") return;
+  const rise = f.phase === "pop" ? (f.t / FUDD.pop) : 1;
+  const y = base - 34 * rise;                      /* he rises into view */
+  cx2.save(); cx2.translate(x, y);
+  if (f.bonk > 0){                                  /* hat-pop comedy */
+    cx2.fillStyle = "#e8762a";
+    cx2.beginPath(); cx2.ellipse(2, -34 - Math.sin(Math.min(1, 1.2 - f.bonk) * 3) * 7, 8, 3.4, .3, 0, 7); cx2.fill();
+  }
+  /* body: round fellow, vest, big nose */
+  cx2.fillStyle = "#7a8a3a";
+  cx2.beginPath(); cx2.ellipse(0, 4, 11, 12, 0, 0, 7); cx2.fill();
+  cx2.fillStyle = "#f2c894";
+  cx2.beginPath(); cx2.arc(1, -9, 8, 0, 7); cx2.fill();
+  cx2.fillStyle = "#e8a37c";
+  cx2.beginPath(); cx2.arc(8, -8, 2.8, 0, 7); cx2.fill();      /* nose */
+  cx2.fillStyle = "#201409";
+  cx2.beginPath(); cx2.arc(3.5, -10.5, 1.3, 0, 7); cx2.fill(); /* eye on you */
+  if (f.bonk <= 0){
+    cx2.fillStyle = "#e8762a";                                   /* the hat */
+    cx2.beginPath(); cx2.ellipse(0, -15.5, 9, 3.2, 0, 0, 7); cx2.fill();
+    cx2.fillRect(-5, -20, 10, 5);
+  }
+  if (f.phase === "stop"){
+    cx2.fillStyle = "#fff"; cx2.font = "900 13px Trebuchet MS";
+    cx2.textAlign = "center"; cx2.fillText("!", 2, -26);
+  }
+  if (f.phase === "safety"){                       /* the click, made visible too */
+    cx2.fillStyle = "#ffd968"; cx2.font = "900 9px Trebuchet MS";
+    cx2.textAlign = "center"; cx2.fillText("CLICK!", 17, -24);
+  }
+  /* THE PUMP — a tire pump beside him, worked by hand */
+  if (f.phase === "pump"){
+    const ph = (f.t % FUDD.stroke) / FUDD.stroke;
+    const strokeY = Math.abs(Math.sin(ph * Math.PI)) * -13;    /* handle travel */
+    cx2.strokeStyle = "#37414a"; cx2.lineWidth = 3;
+    cx2.beginPath(); cx2.moveTo(-24, 16); cx2.lineTo(-24, -6 + strokeY + 13); cx2.stroke();
+    cx2.fillStyle = "#c33"; cx2.fillRect(-31, -8 + strokeY, 14, 4);   /* T handle */
+    cx2.fillStyle = "#37414a"; cx2.fillRect(-29, 15, 10, 4);          /* pump base */
+    cx2.strokeStyle = "#222"; cx2.lineWidth = 1.6;                    /* hose */
+    cx2.beginPath(); cx2.moveTo(-24, 12); cx2.quadraticCurveTo(-14, 20, -5, 8); cx2.stroke();
+    cx2.strokeStyle = "#f2c894"; cx2.lineWidth = 3.4;                 /* his arm works it */
+    cx2.beginPath(); cx2.moveTo(-6, -2); cx2.lineTo(-24, -6 + strokeY); cx2.stroke();
+    /* pressure puffs at the muzzle — one per stroke banked */
+    for (let i = 0; i < (f.done || 0); i++){
+      cx2.fillStyle = "rgba(255,255,255,.85)";
+      cx2.beginPath(); cx2.arc(14 + i * 2, -14 - i * 3, 2.6 + i * .7, 0, 7); cx2.fill();
+    }
+    /* THE SHOT CLOCK — pips: filled = pumped, hollow = still to come */
+    for (let i = 0; i < f.strokes; i++){
+      cx2.beginPath(); cx2.arc(-14 + i * 9, -30, 3.4, 0, 7);
+      if (i < (f.done || 0)){ cx2.fillStyle = "#ffd968"; cx2.fill(); }
+      else { cx2.strokeStyle = "#ffd968"; cx2.lineWidth = 1.4; cx2.stroke(); }
+    }
+    if (f.over && (f.done || 0) >= f.strokes){                        /* wheeze */
+      cx2.fillStyle = "rgba(200,200,200,.8)"; cx2.font = "italic 8px Trebuchet MS";
+      cx2.textAlign = "center"; cx2.fillText("wheeze…", 6, -24);
+    }
+  }
+  /* the gun: slung in pump, shouldered on the grab-up */
+  cx2.save();
+  if (f.phase === "grab" || f.phase === "safety" || f.phase === "recover"){
+    cx2.translate(6, -8); cx2.rotate(-.32);
+    if (f.phase === "grab"){ cx2.strokeStyle = "rgba(255,80,60,.75)";
+      cx2.setLineDash([4, 4]); cx2.lineWidth = 1.4;
+      cx2.beginPath(); cx2.moveTo(26, 0); cx2.lineTo(120, 26); cx2.stroke();
+      cx2.setLineDash([]); }
+  } else { cx2.translate(9, 2); cx2.rotate(.5); }
+  cx2.fillStyle = "#5a4020"; cx2.fillRect(0, -2.4, 17, 4.8);          /* stock */
+  cx2.fillStyle = "#8b95a1"; cx2.fillRect(15, -1.8, 13, 3.6);         /* barrel */
+  cx2.restore();
+  cx2.restore();
+}
+
+function drawPile(wx0){
+  const x = G.L.length - G.world;
+  if (x < -240 || x > W2 + 60) return;
+  cx2.save(); cx2.translate(x, 226);
+  cx2.fillStyle = "#6b4a26";
+  for (let i = 0; i < 5; i++){ const w = 118 - i * 13;
+    rr(-w / 2, -10 - i * 11, w, 10, 5); cx2.fill(); }
+  cx2.fillStyle = "#7d5a30";
+  for (let i = 0; i < 5; i++){ const w = 118 - i * 13;
+    cx2.beginPath(); cx2.ellipse(-w / 2 + 5, -5 - i * 11, 3.4, 4.4, 0, 0, 7); cx2.fill(); }
+  cx2.fillStyle = "#4c7a3d";                                          /* leaf mound */
+  cx2.beginPath(); cx2.ellipse(0, -62, 44, 13, 0, 0, 7); cx2.fill();
+  cx2.fillStyle = "#5d904a";
+  cx2.beginPath(); cx2.ellipse(-14, -66, 26, 9, 0, 0, 7); cx2.fill();
+  for (let i = 0; i < 9; i++) drawAcorn(-34 + i * 8.5, -58 - (i % 3) * 5, i % 4 === 0);
+  cx2.strokeStyle = "#5a4020"; cx2.lineWidth = 2.4;
+  cx2.beginPath(); cx2.moveTo(30, -58); cx2.lineTo(30, -88); cx2.stroke();
+  cx2.fillStyle = "#e84f35";
+  cx2.beginPath(); cx2.moveTo(30, -88); cx2.lineTo(52, -82); cx2.lineTo(30, -76);
+  cx2.closePath(); cx2.fill();
+  cx2.fillStyle = "#fff3cf"; cx2.font = "900 10px Trebuchet MS"; cx2.textAlign = "center";
+  cx2.fillText("THE PILE", 0, 14);
+  cx2.restore();
+}
+
+function drawWorld(t){
+  cx2.clearRect(0, 0, W2, H2);
+  /* far procedural silhouettes, half parallax */
+  cx2.fillStyle = "rgba(24,54,34,.55)";
+  const off = (G ? G.world : 0) * .5;
+  for (let i = 0; i < 9; i++){
+    const bx = ((i * 131 - off) % (W2 + 120) + W2 + 120) % (W2 + 120) - 60;
+    cx2.beginPath(); cx2.ellipse(bx, 208, 34, 20, 0, 0, 7); cx2.fill();
+  }
+  if (!G) return;
+  /* range scenery on the boss level */
+  if (G.L.boss){
+    cx2.fillStyle = "#3d5a34"; cx2.fillRect(0, 232, W2, 38);
+    cx2.fillStyle = "#e84f35";
+    for (let i = 0; i < 7; i++){
+      const bx = ((i * 173 - G.world * .8) % (W2 + 90) + W2 + 90) % (W2 + 90) - 45;
+      cx2.beginPath(); cx2.arc(bx, 120 + (i % 3) * 22, 11, 0, 7); cx2.fill();
+      cx2.fillStyle = "#fff3cf";
+      cx2.beginPath(); cx2.arc(bx, 120 + (i % 3) * 22, 7, 0, 7); cx2.fill();
+      cx2.fillStyle = "#e84f35";
+      cx2.beginPath(); cx2.arc(bx, 120 + (i % 3) * 22, 3.4, 0, 7); cx2.fill();
+    }
+  }
+  /* platforms: branch logs */
+  for (const p of G.plats){
+    const x0 = p.x0 - G.world, x1 = p.x1 - G.world;
+    if (x1 < -20 || x0 > W2 + 20) continue;
+    cx2.fillStyle = "#5f421f"; rr(Math.max(x0, -20), p.y, Math.min(x1, W2 + 20) - Math.max(x0, -20), 9, 4); cx2.fill();
+    cx2.fillStyle = "#77572c"; rr(Math.max(x0, -20), p.y, Math.min(x1, W2 + 20) - Math.max(x0, -20), 4, 2); cx2.fill();
+    cx2.fillStyle = "#4c7a3d";
+    for (let lx = Math.max(x0, 0); lx < Math.min(x1, W2); lx += 46){
+      cx2.beginPath(); cx2.ellipse(lx + 8, p.y - 2, 9, 4.4, -.4, 0, 7); cx2.fill();
+    }
+  }
+  for (const a of G.nuts){
+    if (a.taken) continue;
+    const x = a.x - G.world;
+    if (x < -14 || x > W2 + 14) continue;
+    drawAcorn(x, a.y + Math.sin(t * 3 + a.x) * 1.6, a.gold);
+  }
+  drawPile();
+  for (const f of G.fudds) drawFudd(f, t);
+  /* puffs — cartoon shots */
+  for (const p of G.puffs){
+    cx2.fillStyle = p.fizzle ? "rgba(210,210,210,.75)" : "rgba(255,255,255,.92)";
+    cx2.beginPath(); cx2.arc(p.x, p.y, p.r, 0, 7); cx2.fill();
+    cx2.beginPath(); cx2.arc(p.x - p.r * .7, p.y + 1, p.r * .62, 0, 7); cx2.fill();
+    cx2.beginPath(); cx2.arc(p.x + p.r * .7, p.y + 1, p.r * .55, 0, 7); cx2.fill();
+  }
+  for (const h of G.hawks) drawHawk(h, t);
+  drawSquirrel(SQX, G.sq.y, t);
+  /* the feast — the Pile's goodness, drawn behind the win card */
+  if (feastMode){
+    cx2.fillStyle = "rgba(10,24,12,.25)"; cx2.fillRect(0, 0, W2, H2);
+    for (let i = 0; i < 5; i++){
+      const fx = 60 + i * 88, fy = 238 + Math.sin(t * 2 + i) * 2;
+      cx2.fillStyle = i % 2 ? "#7a5636" : "#966f47";
+      cx2.beginPath(); cx2.ellipse(fx, fy, 15, 9, 0, 0, 7); cx2.fill();
+      cx2.beginPath(); cx2.arc(fx + 13, fy - 7, 7, 0, 7); cx2.fill();
+      cx2.strokeStyle = "#8a6844"; cx2.lineWidth = 5;
+      cx2.beginPath(); cx2.moveTo(fx - 13, fy); cx2.quadraticCurveTo(fx - 22, fy - 16, fx - 15, fy - 20); cx2.stroke();
+    }
+    for (let i = 0; i < 12; i++)
+      drawAcorn((i * 67 + t * 22) % W2, (t * 34 + i * 41) % 200 + 20, i % 3 === 0);
+  }
+}
+
+/* ---------- menu + main loop ---------- */
+function buildMenu(){
+  const row = document.getElementById("lvrow");
+  row.innerHTML = "";
+  const unl = store.get("unlocked", 0);
+  LEVELS.forEach((L, i) => {
+    const b = document.createElement("button");
+    const best = store.get("best_" + i, 0);
+    b.innerHTML = (i + 1) + " · " + L.name.split("· ")[1] +
+      "<span class='best'>" + (i <= unl ? (best ? "BEST ★ " + best : "not run yet")
+        : "LOCKED — bank the level before") + "</span>";
+    if (i > unl) b.className = "locked";
+    else b.onclick = () => { feastMode = false; newGame(i); };
+    row.appendChild(b);
+  });
+  const tb = document.getElementById("titlebest");
+  const parts = LEVELS.map((L, i) => store.get("best_" + i, 0)).filter(x => x > 0);
+  tb.textContent = parts.length ? "Your ladder so far: " + parts.length +
+    " level(s) banked. Best scores ride with the buttons." :
+    "No levels banked yet. The ladder starts at the Backyard.";
+}
+document.getElementById("again").onclick = () => {
+  feastMode = false;
+  if (G && G.won && G.li + 1 < LEVELS.length) newGame(G.li + 1);
+  else if (G) newGame(G.li);
+};
+document.getElementById("tomenu").onclick = () => {
+  feastMode = false; G = null;
+  document.getElementById("endcard").classList.add("hidden");
+  document.getElementById("title").classList.remove("hidden");
+  buildMenu();
+};
+buildMenu();
+window.__sqBootOk = true;   /* the head trap's watchdog stands down */
+
+let last = 0;
+function loop(ts){
+  const dt = Math.min(.033, (ts - last) / 1000 || 0); last = ts; T += dt;
+  update(dt);
+  drawWorld(T);
+  requestAnimationFrame(loop);
+}
+requestAnimationFrame(loop);
+
+/* ---------- bench hooks (verification, house pattern) ---------- */
+window.__sq = {
+  state(){ if (!G) return { menu: true };
+    return { li: G.li, world: Math.round(G.world), y: Math.round(G.sq.y),
+      onGround: G.sq.onGround, glide: G.sq.glide, acorns: G.acorns,
+      score: G.score, tails: G.tails, over: G.over, won: G.won,
+      puffs: G.puffs.length }; },
+  start(i){ feastMode = false; newGame(i); },
+  press, release,
+  fudd(i){ const f = G && G.fudds[i]; if (!f) return null;
+    return { phase: f.phase, done: f.done || 0, strokes: f.strokes, over: f.over }; },
+  hawk(i){ const h = G && G.hawks[i]; return h ? { phase: h.phase } : null; },
+  win(){ if (G) winLevel(); },
+  hurt(){ if (G) { G.invuln = 0; ruffle("BENCH RUFFLE"); } },
+  menu(){ document.getElementById("tomenu").click(); }
+};
+</script>
+</body>
+</html>
